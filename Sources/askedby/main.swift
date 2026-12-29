@@ -124,7 +124,12 @@ case "status":
     exit(status.running ? 0 : 1)
 
 case "record":
-    using { try Recorder.run() }
+    do { try Recorder.run() } catch {
+        // Such as an unusable folder or a full disk. launchd starts this again at once, so wait first.
+        warn((error as? HistoryError)?.message ?? "\(error)")
+        sleep(600)
+        exit(75)
+    }
 
 case "permissions":
     if asJSON { output(json(Service.all, pretty: true) + "\n") } else {
@@ -203,10 +208,11 @@ default:
         if !events.isEmpty { output("Source: " + sources.map { $0 == "log" ? "the system log" : "the history of the background recorder" }.joined(separator: " and ") + ".\n") }
 
         if events.isEmpty { warn(needsLog ? "no permission prompt in the log." : "no permission prompt was recorded.") }
-        if let since { if needsLog && !all { warn("the recorder has been running only since \(renderer.ago(since, now)).") } }
-        if needsLog, let oldest = correlator.oldestPromptLine, oldest.timeIntervalSince(from) > 30 {
+        if let since, since > from {
+            warn("the recorder has been running only since \(renderer.ago(since, now)). Older prompts may be missing.")
+        } else if since == nil, let oldest = correlator.oldestPromptLine, oldest.timeIntervalSince(from) > 30 {
             warn("macOS has already dropped its prompt records from before \(renderer.ago(oldest, now)). Older prompts may be missing.")
-        } else if needsLog, correlator.oldestPromptLine == nil {
+        } else if since == nil, correlator.oldestPromptLine == nil {
             warn("the log holds no prompt records at all for this time. macOS can drop them within seconds.")
         }
         if since == nil, events.isEmpty || events.contains(where: { $0.kind != .localNetwork && $0.ancestry.isEmpty }) {

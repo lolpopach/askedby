@@ -29,14 +29,17 @@ enum Recorder {
             exit(0)
         }
         // What the last recorder saw says nothing about now.
-        try history.save(RecorderState(version: version, recordingSince: nil, error: nil))
-        var problem: String?
+        var state = RecorderState(version: version, recordingSince: nil, error: nil)
+        try history.save(state)
+        var streamProblem: String?
         let access = NSLock()
         func guarded(_ body: () throws -> Void) {
             access.lock(); defer { access.unlock() }
             do { try body() } catch {
-                problem = (error as? HistoryError)?.message ?? "\(error)"
-                warn(problem!)
+                state.error = (error as? HistoryError)?.message ?? "\(error)"
+                // An event may be lost, so do not claim otherwise.
+                if state.recordingSince != nil { state.recordingSince = Date() }
+                try? history.save(state)
             }
         }
         guarded { try history.tidy() }
@@ -56,15 +59,20 @@ enum Recorder {
         timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .seconds(10))
         timer.setEventHandler {
             // Upgraded, moved or deleted. launchd starts the new one, or waits without retrying until the file is back.
-            if fingerprint != binary { w.stop(); exit(75) }
+            // The same if someone deleted the history folder: a new recorder makes a new one.
+            if fingerprint != binary || !history.holdsLock { w.stop(); exit(75) }
             // After sleep, do not trust the old stream.
             if asleep - slept > 30 { slept = asleep; w.restart() }
             if Date().timeIntervalSince(tidied) > 86400 { tidied = Date(); guarded { try history.tidy() } }
         }
         timer.resume()
         try withExtendedLifetime((signals, timer)) {
-            try w.run(attached: { since in guarded { try history.save(RecorderState(version: version, recordingSince: since, error: problem)) } },
-                      ended: { why in guarded { try history.save(RecorderState(version: version, recordingSince: nil, error: why)) } })
+            try w.run(attached: { since in guarded {
+                          state.recordingSince = since
+                          if state.error == streamProblem { state.error = nil }
+                          try history.save(state)
+                      } },
+                      ended: { why in guarded { state.recordingSince = nil; streamProblem = why; state.error = why; try history.save(state) } })
         }
     }
 

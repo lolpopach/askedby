@@ -52,6 +52,7 @@ final class Watcher {
                     isAttached = true
                     usleep(50_000)
                     let since = Date()
+                    last = min(last, since) // someone may have set the clock back
                     if !first {
                         // An hour is far more than the log keeps, and bounds the work after a long quiet time.
                         try? LogTool.show(from: max(last, since.addingTimeInterval(-3600))) { if $0.time > self.last { self.take($0) } }

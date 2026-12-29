@@ -174,7 +174,10 @@ public final class History {
         return true
     }
 
-    /// The process that holds the lock.
+    /// False once the lock file was deleted: another recorder could then start.
+    public var holdsLock: Bool { var info = stat(); return lockDescriptor >= 0 && fstat(lockDescriptor, &info) == 0 && info.st_nlink == 1 }
+
+    /// The process that holds the lock. Not for that process itself: closing the file here would release its lock.
     public var recorder: Int32? {
         guard let fd = try? file(Self.lockFile, O_RDWR) else { return nil }
         defer { close(fd) }

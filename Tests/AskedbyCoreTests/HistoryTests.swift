@@ -163,8 +163,10 @@ private final class Folder {
     @Test func removesOnlyItsOwnFiles() throws {
         let f = Folder(), h = try f.open()
         try h.append(prompt()); _ = try h.lock()
+        #expect(h.holdsLock)
         f.write("mine", to: f.path + "/askedby/notes.txt")
         #expect(Set(h.remove(events: false)) == ["recorder.lock"])
+        #expect(!h.holdsLock)
         #expect(try h.events(now: start).count == 1)
         #expect(h.remove(events: true) == ["history.ndjson"])
         #expect(try FileManager.default.contentsOfDirectory(atPath: f.path + "/askedby") == ["notes.txt"])

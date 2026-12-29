@@ -45,6 +45,7 @@ enum Agent {
     static func on() throws -> String {
         guard getuid() != 0 else { throw AgentFailure(message: "run this without sudo. The recorder works for one user, without extra rights.") }
         guard LogTool.isAdmin else { throw AgentFailure(message: "macOS lets only administrators read the system log, and this account is not one.") }
+        _ = try History.open(create: true) // says what is wrong before anything else is created
         let program = executable
         try unload()
         let content: [String: Any] = [
