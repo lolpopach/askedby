@@ -20,6 +20,9 @@ jobs:
           status=0; "$w" --json > out.json || status=$?
           test "$status" -le 1   # 0: prompts found, 1: none
           python3 -c 'import json; assert json.load(open("out.json"))["schema"] == 1'
+          status=0; "$w" status || status=$?
+          test "$status" -eq 1   # no recorder installed
+          "$w" off | grep -q "not installed"
       - name: Wrong usage has its own exit status
         run: |
           status=0; "$RUNNER_TEMP/w/bin/askedby" --nonsense || status=$?

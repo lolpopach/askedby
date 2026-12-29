@@ -19,7 +19,16 @@ public struct Renderer {
         return f.string(from: date)
     }
 
-    func short(_ path: String) -> String {
+    /// "Dec 29 14:02:11, 9 h ago". Without the date for today.
+    public func ago(_ date: Date, _ now: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = timeZone; f.dateFormat = "MMM d"
+        let day = f.string(from: date), s = max(0, Int(now.timeIntervalSince(date)))
+        let age = s < 60 ? "\(s) s" : s < 3600 ? "\(s / 60) min" : s < 2 * 86400 ? "\(s / 3600) h" : "\(s / 86400) days"
+        return (day == f.string(from: now) ? "" : day + " ") + clock(date) + ", \(age) ago"
+    }
+
+    public func short(_ path: String) -> String {
         printable(!home.isEmpty && path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path)
     }
 
@@ -33,7 +42,8 @@ public struct Renderer {
         return printable(rest.isEmpty ? step.name : step.name + " " + commandLine(rest))
     }
 
-    public func text(_ e: Event) -> String {
+    /// `now` adds how long ago it was. `waiting` is false when nobody was listening for the answer any more.
+    public func text(_ e: Event, now: Date? = nil, waiting: Bool = true) -> String {
         var rows: [(String, [String])] = []
         let blamed = e.blamed.map { printable($0.name) } ?? "the app"
 
@@ -53,7 +63,7 @@ public struct Renderer {
         if let note = e.ancestryNote { chain.append(printable(note)) }
         if !chain.isEmpty { rows.append(("started by", chain)) }
         if let candidates = e.candidates, !candidates.isEmpty {
-            rows.append(("part of it now", candidates.map { command($0) + dim("  \($0.pid)") } + ["Any of these may have sent the traffic, or one that has exited."]))
+            rows.append(("part of it", candidates.map { command($0) + dim("  \($0.pid)") } + ["These ran when askedby looked. Any of them may have sent the traffic, or one that had exited."]))
         }
         if let allow = e.allow {
             var lines = ["\(blamed) can \(printable(allow))."]
@@ -68,17 +78,17 @@ public struct Renderer {
         }
         rows.append(("undo", [e.settings.map { "System Settings > Privacy & Security > \($0)" } ?? "askedby does not know the settings page for this permission."]))
         if let a = e.answer { rows.append(("answer", [a.text])) }
-        else if e.kind == .prompt { rows.append(("answer", ["none logged so far"])) }
+        else if e.kind == .prompt { rows.append(("answer", [waiting ? "none logged so far" : "not recorded"])) }
         switch e.kind {
         case .maybe: rows.append(("note", ["macOS had no stored answer, so it may have prompted. The log line that would", "prove it is missing: macOS may drop those within minutes."]))
-        case .localNetwork: rows.append(("note", ["Blocked \(e.count ?? 1) time\(e.count == 1 ? "" : "s"). macOS does not log whether it showed a prompt."]))
+        case .localNetwork: rows.append(("note", [(e.count.map { "Blocked \($0) time\($0 == 1 ? "" : "s"). " } ?? "") + "macOS does not log whether it showed a prompt."]))
         case .prompt where e.delayed: rows.append(("note", ["macOS held this prompt back, for example because the screen was locked.", "It may not have been visible."]))
         default: break
         }
         if !e.unreadable.isEmpty { rows.append(("log line", e.unreadable.prefix(3).map { printable($0) })) }
 
         let title = [Event.Kind.prompt: "", .maybe: " (possible prompt)", .check: " (silent check)", .localNetwork: " (blocked)"][e.kind]!
-        var out = bold("\(clock(e.time))  \(printable(e.serviceName))\(title)") + "\n"
+        var out = bold("\(now.map { ago(e.time, $0) } ?? clock(e.time))  \(printable(e.serviceName))\(title)") + "\n"
         if let t = e.target { out += "          to control \(printable(t))\n" }
         out += "\n"
         for (label, lines) in rows {
@@ -98,7 +108,7 @@ public struct Renderer {
     /// One line for `watch` when there is news about a prompt that was already shown.
     public func updateLine(_ e: Event) -> String {
         let news = e.answer?.text ?? "held back by macOS, for example because the screen is locked"
-        return "\(clock(e.time))  \(printable(e.serviceName)), asked by \(printable(e.askedBy?.name ?? "unknown")): \(bold(news))\n"
+        return "\(clock(e.answer?.time ?? e.time))  \(printable(e.serviceName)), asked by \(printable(e.askedBy?.name ?? "unknown")): \(bold(news))\n"
     }
 }
 

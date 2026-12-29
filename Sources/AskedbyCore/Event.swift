@@ -33,8 +33,9 @@ public struct Event: Codable, Equatable, Sendable {
         public var value: Int
         public var reason: Int
         public var text: String
-        public init(value: Int, reason: Int) {
-            self.value = value; self.reason = reason
+        public var time: Date?
+        public init(value: Int, reason: Int, time: Date?) {
+            self.value = value; self.reason = reason; self.time = time
             // Checked against lines where tccd logs the words next to the numbers, and against public bug reports.
             let answer = [0: "denied", 1: "not decided", 2: "allowed", 3: "limited"][value] ?? "unknown answer \(value)"
             let why = [2: "by the user", 4: "set in System Settings or by the system", 5: "by system policy"][reason] ?? "macOS reason code \(reason)"
@@ -43,6 +44,7 @@ public struct Event: Codable, Equatable, Sendable {
     }
 
     public var kind: Kind
+    /// When the process asked.
     public var time: Date
     public var service: String
     public var serviceName: String
@@ -58,7 +60,7 @@ public struct Event: Codable, Equatable, Sendable {
     /// Outermost first; the last one is the process that asked.
     public var ancestry: [Step]
     public var ancestryNote: String?
-    /// Local network only: live processes that macOS counts as part of the blamed app. Not evidence.
+    /// Local network only: processes that macOS counted as part of the blamed app when askedby looked. Not evidence.
     public var candidates: [Step]?
     public var allow: String?
     public var settings: String?
@@ -83,11 +85,16 @@ public struct Report: Codable, Sendable {
     public var askedby: String
     public var from: Date
     public var to: Date
-    /// Oldest line in the log that can prove a prompt. Anything before it is lost.
+    /// Where the events come from: `history`, `log` or both.
+    public var sources: [String]
+    /// The background recorder has missed nothing since then. nil if it is not running.
+    public var recordingSince: Date?
+    /// Oldest line in the log that can prove a prompt. Anything before it is lost. nil if the log was not read.
     public var promptLinesSince: Date?
     public var events: [Event]
-    public init(version: String, from: Date, to: Date, promptLinesSince: Date?, events: [Event]) {
-        askedby = version; self.from = from; self.to = to; self.promptLinesSince = promptLinesSince; self.events = events
+    public init(version: String, from: Date, to: Date, sources: [String], recordingSince: Date?, promptLinesSince: Date?, events: [Event]) {
+        askedby = version; self.from = from; self.to = to; self.sources = sources; self.recordingSince = recordingSince
+        self.promptLinesSince = promptLinesSince; self.events = events
     }
 }
 

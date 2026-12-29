@@ -73,7 +73,7 @@ import Testing
         e.ancestry = [.init(pid: 10, name: "Terminal", path: nil, command: nil), .init(pid: 30, name: "node", path: nil, command: ["npm install", "", ""]),
                       .init(pid: 40, name: "node", path: nil, command: ["node", "post install.js"])]
         e.allow = Service.find(e.service)?.allow
-        e.answer = .init(value: 2, reason: 2)
+        e.answer = .init(value: 2, reason: 2, time: nil)
         #expect(Renderer(color: false, home: "/Users/me", timeZone: TimeZone(identifier: "UTC")!).text(e) == """
             00:00:00  Documents folder
 

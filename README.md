@@ -18,6 +18,8 @@ swift build -c release --product askedby     # needs only the Command Line Tools
 .build/release/askedby
 ```
 
+The recorder runs the program from where it is, so put it in its final place before `askedby on`.
+
 `scripts/test.sh` runs the tests.
 
 Prebuilt universal binary, checked against its SHA-256, into `~/.local/bin` without sudo:
@@ -30,36 +32,50 @@ A Homebrew formula is in [Formula/askedby.rb](Formula/askedby.rb).
 
 ## Use
 
-**A prompt is on the screen now.** Leave it open and run:
+Turn on the recorder once:
+
+```sh
+askedby on
+```
+
+From then on, after any prompt, even hours later:
 
 ```sh
 askedby
 ```
 
-**Prompts keep coming back.** macOS can forget a prompt within minutes, and the process that asked is often gone sooner. Leave this running and it explains each one as it appears:
+macOS drops its own record of a prompt within minutes, sometimes within seconds, and the process that asked is often gone sooner. The recorder writes down the explanation while the process is still there. It is a LaunchAgent for your user: no sudo, no new permission. `askedby on` prints what it created.
 
 ```sh
-askedby watch
+askedby status                  # is it running, and what does it cost
+askedby off --delete-history    # stop it and remove everything `on` created
 ```
 
-**Keep a record**, one JSON object per line:
+Without the recorder, `askedby` reads the system log and works only right after a prompt. To follow prompts in a terminal instead, use `askedby watch`.
 
-```sh
-askedby watch --json >> ~/prompts.ndjson
-```
-
-Also: `askedby --last 1h` looks further back, `--all` includes the silent checks that never show anything, `askedby permissions` lists what it can explain, and `askedby --json` is described in [docs/json.md](docs/json.md). Exit status: 0 found, 1 nothing found, 2 wrong usage, 3 log not readable, 4 a prompt was logged in a form it cannot read.
+Also: `askedby --last 1d` looks further back, `--all` includes the silent checks that never show anything (they are not recorded), `askedby permissions` lists what it can explain, and `--json` is described in [docs/json.md](docs/json.md). Exit status: 0 found, 1 nothing found, 2 wrong usage, 3 log not readable, 4 a prompt was logged in a form it cannot read, 5 the recorder or its history could not be used.
 
 ## How it works
 
 `tccd`, the daemon behind these prompts, writes to the system log who is *responsible* for a request, who was *accessing* the data and who was *requesting* the check. `askedby` runs `/usr/bin/log`, joins the lines that belong together, and then asks the kernel for the parents and command lines of that process, and the Security framework for its signature.
 
-It needs no sudo and no permission of its own. It changes no setting, answers no prompt, writes no file and has no network code. Values in command lines that look like secrets are masked.
+It needs no sudo and no permission of its own. It changes no permission, answers no prompt and has no network code. Values in command lines that look like secrets are masked before they are shown or written.
+
+Only `askedby on` writes files:
+
+| | |
+|---|---|
+| `~/Library/LaunchAgents/io.github.lolpopach.askedby.plist` | tells macOS to run `askedby record` when you log in |
+| `~/Library/Application Support/askedby/` | the history, a lock and a small state file. Only you can read the folder. The history keeps 30 days and at most 2 MB |
+
+The recorder stops when the program is moved or deleted, and starts again when it is back; after an upgrade it restarts by itself within about a minute. If you delete `askedby` before you ran `askedby off`, delete those two by hand and log out.
 
 ## Limits
 
-- **macOS forgets quickly.** On the test Mac the log line that proves a prompt was gone after 40 seconds to 3 minutes, related lines after 5 to 11 minutes. Other Macs may keep them longer. `askedby` says how far back the log reached, and says "possible prompt" when the proof is missing.
-- **Local Network prompts name only the app.** macOS logs neither the process that sent the traffic nor whether a prompt was shown. `askedby` says so, and lists the programs that currently run as part of the app as candidates.
+- **What happened before `askedby on` is mostly lost.** On the test Mac the log line that proves a prompt was gone after 14 seconds to 3 minutes, related lines after 5 to 11 minutes. Other Macs may keep them longer. `askedby` says which source it used and how far back it reached, and says "possible prompt" when the proof is missing.
+- **The history describes the moment of the prompt.** The signature is the one the file had then. The answer is missing if you gave it while the recorder was not running.
+- **No notification.** macOS offers notifications only to app bundles; for a plain command they would have to carry another program's name.
+- **Local Network prompts name only the app.** macOS logs neither the process that sent the traffic nor whether a prompt was shown. `askedby` says so, and lists the programs that ran as part of the app at that moment as candidates.
 - **One prompt at a time.** While a prompt waits, for example behind a locked screen, macOS does not log a second process that asks for the same permission.
 - **Logged is not always visible.** macOS can hold a prompt back. `askedby` reports that when it is logged.
 - **A process writes its own command line.** The path comes from the kernel and can be trusted, the arguments cannot. Masking secrets is best effort.

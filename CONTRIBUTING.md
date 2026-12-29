@@ -27,6 +27,6 @@ Only macOS 27.3.1 has been tested. If a prompt is missing or unreadable, the out
 
 ## Code
 
-`AskedbyCore` is pure and holds the parser, the wording and the tests. `askedby` holds everything that touches the machine. There are no dependencies, and there should be none.
+`AskedbyCore` holds the parser, the wording and the history file, and is what the tests cover. Only `History.swift` in it touches files, in a folder it is given. `askedby` holds everything else that touches the machine: processes, `log`, launchd. There are no dependencies, and there should be none.
 
 Two rules matter more than features: never name a process unless the log does, and never print text from another program without `printable`.

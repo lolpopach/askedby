@@ -12,6 +12,15 @@ class Askedby < Formula
     bin.install "askedby"
   end
 
+  def caveats
+    <<~EOS
+      To record permission prompts in the background, so that they can be explained later:
+        askedby on
+      Before you uninstall:
+        askedby off --delete-history
+    EOS
+  end
+
   test do
     assert_match version.to_s, shell_output("#{bin}/askedby --version")
     assert_match "Documents folder", shell_output("#{bin}/askedby permissions")

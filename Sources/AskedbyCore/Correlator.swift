@@ -27,7 +27,7 @@ public final class Request {
     var preflight: Bool?
     var storedAnswerUnknown = false
     var blamed: Party?
-    var answerDelay: TimeInterval = 0
+    public internal(set) var answerDelay: TimeInterval = 0
 
     init(time: Date) { self.time = time }
 

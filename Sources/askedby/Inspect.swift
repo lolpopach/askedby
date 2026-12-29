@@ -16,7 +16,7 @@ struct Inspector {
         var e = Event(kind: [.prompt: .prompt, .maybe: .maybe, .check: .check][r.kind]!, time: r.time, service: r.service ?? "unknown permission")
         e.grantee = r.isAmbiguous ? nil : r.grantee
         e.delayed = r.delayed
-        e.answer = r.result.map { Event.Answer(value: $0.value, reason: $0.reason) }
+        e.answer = r.result.map { Event.Answer(value: $0.value, reason: $0.reason, time: r.time.addingTimeInterval(r.answerDelay)) }
         e.unreadable = r.unreadable
         e.target = r.target.map { displayName($0.path) }
         if let b = r.blamedApp { e.blamed = process(b.pid, b.path, b.identifier, Proc.at(r.time, pid: b.pid, path: b.path)) }
@@ -32,7 +32,7 @@ struct Inspector {
                     e.ancestryNote = "\(line[0].proc.name)'s parent is launchd or has exited, so its link to \(e.blamed?.name ?? "the app") cannot be shown."
                 }
             } else {
-                e.ancestryNote = "unknown: \(e.askedBy!.name) had already exited. Run `askedby watch` to catch the next one."
+                e.ancestryNote = "unknown: \(e.askedBy!.name) had already exited."
             }
         } else if r.isAmbiguous {
             e.askedByNote = "cannot tell: the log line can be read in more than one way."
@@ -57,6 +57,19 @@ struct Inspector {
             e.blamed = Event.Process(name: b.bundleID ?? "unidentified program", pid: b.pid, path: nil, identifier: b.bundleID, running: false,
                                      signature: "The log has only the UUID of its executable, \(b.uuid).")
         }
+        return e
+    }
+
+    /// An event from the history says what was alive then. Look again.
+    func refreshed(_ event: Event) -> Event {
+        func look(_ p: Event.Process?) -> Event.Process? {
+            guard var p else { return nil }
+            p.running = p.running && Proc.at(event.time, pid: p.pid, path: p.path) != nil
+            return p
+        }
+        var e = event
+        e.askedBy = look(e.askedBy)
+        e.blamed = look(e.blamed)
         return e
     }
 }
