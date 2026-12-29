@@ -2,9 +2,9 @@
 
 macOS says "Terminal wants to access files in your Documents folder". `askedby` tells you which process really asked, what started it, and what Allow would mean.
 
-![askedby watch explains a prompt: node, started by npm install, asked; macOS blames Demo Terminal](docs/demo.svg)
+![askedby explains a prompt from earlier: sync-contacts, started by an npm postinstall script, asked; macOS blames Demo Terminal](docs/demo.svg)
 
-*A real prompt on macOS 27.3.1, caused by an npm postinstall script inside a throwaway app made for this test.*
+*A real prompt on macOS 27.3.1, caused by an npm postinstall script inside a throwaway app made for this test. By then the system log had nothing left about it.*
 
 macOS puts the name of the responsible app in the prompt: your terminal, your editor, your agent app. The process that caused it can be five levels below, and Allow goes to the whole app, not to that process.
 
@@ -15,10 +15,10 @@ macOS 13 or later, an administrator account, no other requirements. Only macOS 2
 ```sh
 git clone https://github.com/lolpopach/askedby && cd askedby
 swift build -c release --product askedby     # needs only the Command Line Tools
-.build/release/askedby
+mkdir -p ~/.local/bin && cp .build/release/askedby ~/.local/bin/
 ```
 
-The recorder runs the program from where it is, so put it in its final place before `askedby on`.
+Any folder in your `PATH` will do. The recorder runs the program from where it is, so put it there before `askedby on`.
 
 `scripts/test.sh` runs the tests.
 
@@ -89,11 +89,14 @@ Measured on Apple silicon with macOS 27.3.1:
 
 | | |
 |---|---|
-| `askedby` | 1.0 to 1.5 s, almost all of it `/usr/bin/log` |
-| `askedby watch`, 10 minutes without a prompt | 0.18 s of CPU time and 3.6 MB, and the same again for its `log stream` |
-| From log event to output | 15 ms (one prompt) |
+| Recorder, 13 minutes with the LaunchAgent running | 0.36 s of CPU time, 5.8 MB, 28 wakeups |
+| Its `log stream`, same time | 0.35 s of CPU time, 3.5 MB |
+| macOS' own `diagnosticd`, extra while a stream is open | about 0.02 to 0.05 s of CPU time per minute |
+| `askedby`, answered from the history | 0.07 s |
+| `askedby`, reading the system log | 1.0 to 1.5 s, almost all of it `/usr/bin/log` |
+| One recorded prompt | 1.5 to 3 kB |
 
-`time askedby`, `ps -o cputime -p <pid>` and `footprint <pid>` reproduce the first two.
+`askedby status --json` shows the first two on your Mac, `time askedby` the others.
 
 ## Compared with
 

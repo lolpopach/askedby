@@ -3,7 +3,7 @@ class Askedby < Formula
   homepage "https://github.com/lolpopach/askedby"
   version "0.1.0"
   url "https://github.com/lolpopach/askedby/releases/download/v#{version}/askedby-#{version}-macos-universal.tar.gz"
-  sha256 "a220c8fa96984eb7a89754a2bd36068dd252bb5753f0176565dfeb4a50a1f96a"
+  sha256 "0d79d70634ba2105fac91c9c078f0336c16994bb85e5c301843fc9dc538e1095"
   license "MIT"
 
   depends_on macos: :ventura
