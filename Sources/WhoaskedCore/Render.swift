@@ -29,7 +29,8 @@ public struct Renderer {
         if args.dropFirst().allSatisfy(\.isEmpty), title.contains(" "), !title.hasPrefix("/") {
             return printable("\(step.name) (\(title))")
         }
-        return printable(commandLine([step.name] + args.dropFirst().map { !home.isEmpty ? $0.replacingOccurrences(of: home + "/", with: "~/") : $0 }))
+        let rest = args.dropFirst().map { !home.isEmpty ? $0.replacingOccurrences(of: home + "/", with: "~/") : $0 }
+        return printable(rest.isEmpty ? step.name : step.name + " " + commandLine(rest))
     }
 
     public func text(_ e: Event) -> String {

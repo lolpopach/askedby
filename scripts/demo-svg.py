@@ -2,7 +2,7 @@
 """Turns terminal output on stdin (with colours) into docs/demo.svg. Usage: demo-svg.py 'command' < output"""
 import html, re, sys
 
-W, LINE, LEFT, TOP = 980, 19, 20, 52
+W, LINE, LEFT, TOP = 1020, 19, 20, 52
 lines = sys.stdin.read().rstrip("\n").split("\n")
 styles = {"1": 'class="b"', "2": 'class="d"'}
 rows = []
