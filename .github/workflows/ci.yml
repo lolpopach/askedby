@@ -1,0 +1,26 @@
+name: CI
+on:
+  push: {branches: [main]}
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/test.sh
+      - run: scripts/release.sh
+      - name: Install from the built archive and run it
+        run: |
+          WHOASKED_BASE_URL="file://$PWD/dist" PREFIX="$RUNNER_TEMP/w" scripts/install.sh
+          w="$RUNNER_TEMP/w/bin/whoasked"
+          "$w" permissions | grep -q "Documents folder"
+          status=0; "$w" --json > out.json || status=$?
+          test "$status" -le 1   # 0: prompts found, 1: none
+          python3 -c 'import json; assert json.load(open("out.json"))["schema"] == 1'
+      - name: Wrong usage has its own exit status
+        run: |
+          status=0; "$RUNNER_TEMP/w/bin/whoasked" --nonsense || status=$?
+          test "$status" -eq 2

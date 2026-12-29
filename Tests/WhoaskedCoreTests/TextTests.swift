@@ -95,7 +95,7 @@ import Testing
     @Test func reportSnippetKeepsTheShapeAndDropsTheNames() {
         let line = promptLines(app: "/Users/jane/My App.app/x", child: "/opt/acme-corp/tool")[0]
         let out = redact(line + " new_key=secretvalue host.example.com\u{1B}")
-        #expect(out.hasPrefix("AUTHREQ_ATTRIBUTION: msgID=0.0, attribution={responsible={TCCDProcess: identifier=x.x.x, pid=0, "))
+        #expect(out.hasPrefix("AUTHREQ_ATTRIBUTION: msgID=0.1, attribution={responsible={TCCDProcess: identifier=x.x.x, pid=10, "))
         #expect(out.contains("new_key=x"))
         for word in ["jane", "My", "acme", "corp", "tool", "term", "secretvalue", "example", "\u{1B}"] { #expect(!out.contains(word), "\(word)") }
     }

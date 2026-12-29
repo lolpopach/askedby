@@ -24,6 +24,8 @@ struct Inspector {
         if let a = r.asker {
             let live = Proc.at(r.time, pid: a.pid, path: a.path)
             e.askedBy = process(a.pid, a.path, a.identifier, live)
+            // A helper inside an app is not the app: call it by its own name.
+            if a.pid != e.blamed?.pid { e.askedBy!.name = (a.path as NSString).lastPathComponent }
             if let line = captured ?? live?.ancestry.map(Captured.init), !line.isEmpty {
                 e.ancestry = line.map(\.step)
                 if let blamed = r.blamedApp, !line.contains(where: { $0.proc.pid == blamed.pid }) {

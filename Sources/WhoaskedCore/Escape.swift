@@ -88,20 +88,29 @@ public func commandLine(_ args: [String], limit: Int = 160) -> String {
     return text.count > limit ? text.prefix(limit - 1) + "…" : text
 }
 
-/// Rewrites a log line so that it shows its shape and nothing else: every word becomes `x` except
-/// the keys, record names and service names that whoasked needs in order to learn a new format.
+/// Words that macOS itself writes in these lines. They show the format and give nobody away.
+private let formatWords = Set("""
+    Sub Resp Obj TCCDProcess REQUEST_MSG REPLY_MSG AttributionChain ReqResult Auth Right Unknown Denied Allowed Limited None \
+    Service Policy System User Set Consent promptType DB Action Handling Delaying Prompting access request prompt to for from by \
+    indirect object does not allow prompting returning denied recording msg true false yes no null private error function preflight \
+    TCCAccessRequest TCCAccessRequestIndirect Got local network blocked notification pid uuid bundle_id Found Failed find bundle ID ignoring
+    """.split(whereSeparator: \.isWhitespace).map(String.init))
+
+/// Rewrites a log line so that it shows its shape and nothing else: words that macOS did not write become
+/// `x` and longer numbers `0`. Keys in front of "=" stay, because a new one is what a bug report is about.
 public func redact(_ message: String) -> String {
-    let keep = regex("^(?:AUTHREQ_[A-Z_]+|kTCCService\\w*|TCCDProcess|Sub|Resp|Obj|REQUEST_MSG|AttributionChain|ReqResult)$")
+    let fixed = regex("^(?:AUTHREQ_[A-Z_]+|kTCCService\\w*|\\d{1,2})$")
+    let key = regex("^[a-z]+(?:ID|Value|Reason|Version|_[a-z]+)*$")
     let words = regex("[\\p{L}\\p{N}\\p{M}_]+")
     let text = message as NSString
     var out = "", end = 0
     for match in words.matches(in: message, range: NSRange(location: 0, length: text.length)) {
         let word = text.substring(with: match.range)
+        let whole = NSRange(location: 0, length: match.range.length)
         out += text.substring(with: NSRange(location: end, length: match.range.location - end))
         end = match.range.location + match.range.length
-        let isKey = end < text.length && text.character(at: end) == 0x3D // "="
-            && word.range(of: "^[a-z]+(?:ID|Value|Reason|Version|_[a-z]+)*$", options: .regularExpression) != nil
-        if isKey || keep.firstMatch(in: word, range: NSRange(location: 0, length: match.range.length)) != nil { out += word }
+        let isKey = end < text.length && text.character(at: end) == 0x3D && key.firstMatch(in: word, range: whole) != nil // "="
+        if isKey || formatWords.contains(word) || fixed.firstMatch(in: word, range: whole) != nil { out += word }
         else { out += word.allSatisfy(\.isNumber) ? "0" : "x" }
     }
     return printable(out + text.substring(from: end))

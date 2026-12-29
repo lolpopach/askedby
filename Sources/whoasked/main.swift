@@ -100,11 +100,12 @@ case "watch":
 default:
     let now = Date(), from = now.addingTimeInterval(-span)
     let correlator = Correlator()
-    var raw: [String] = []
+    var raw: [String] = [], network: [String] = []
     do {
         try LogTool.show(from: from) { e in
             correlator.ingest(e)
-            if command == "report" { raw.append("[\(e.isFromTCC ? "tccd" : "agent") \(e.thread % 1000)] " + redact(e.message)) }
+            guard command == "report" else { return }
+            if e.isFromTCC { raw.append(redact(e.message)) } else if case let line = redact(e.message), !network.contains(line) { network.append(line) }
         }
     } catch { fail(3, "cannot read the system log. \(printable((error as? LogFailure)?.message ?? "\(error)"))" + logHelp) }
     if !LogTool.isAdmin && correlator.oldestLine == nil { fail(3, "the system log came back empty." + logHelp) }
@@ -113,9 +114,11 @@ default:
         let os = ProcessInfo.processInfo.operatingSystemVersion
         output("whoasked \(version), macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)\n")
         output("Names, paths and numbers are replaced. Please read it before you share it. Nothing was sent.\n\n")
-        // Lines that belong to a prompt matter most; the end of the log is most likely to hold them.
-        raw.suffix(60).forEach { output($0 + "\n") }
-        exit(raw.isEmpty ? 1 : 0)
+        // The lines that matter most, then the latest of the rest.
+        let odd = correlator.requests.flatMap(\.unreadable).map(redact)
+        let lines = (odd.isEmpty ? [] : ["Lines whoasked could not read:"] + odd.suffix(20) + [""]) + ["Latest lines:"] + raw.suffix(40) + network.suffix(5)
+        lines.forEach { output($0 + "\n") }
+        exit(raw.isEmpty && network.isEmpty ? 1 : 0)
     }
 
     var inspector = Inspector()
