@@ -1,0 +1,94 @@
+import Foundation
+
+/// Makes text from other programs safe to print: control characters (terminal escapes), and invisible or
+/// direction-changing characters (which can make a path look like another path) become visible `\u{..}`.
+public func printable(_ text: String) -> String {
+    escapeUnsafe(text) { "\\u{\(String($0.value, radix: 16))}" }
+}
+
+func escapeUnsafe(_ text: String, except allowed: Unicode.Scalar? = nil, _ escape: (Unicode.Scalar) -> String) -> String {
+    var out = String.UnicodeScalarView()
+    for s in text.unicodeScalars {
+        switch s.value {
+        case 0...0x1F, 0x7F...0x9F, 0xAD, 0x061C, 0x180E, 0x200B...0x200F, 0x2028...0x202E, 0x2060...0x206F,
+             0xFEFF, 0xFFF9...0xFFFB, 0xE0000...0xE007F:
+            if s == allowed { out.append(s) } else { out.append(contentsOf: escape(s).unicodeScalars) }
+        default:
+            out.append(s)
+        }
+    }
+    return String(out)
+}
+
+private let secretWord = "(?:token|secret|passw(?:or)?d|passphrase|pwd|api[-_]?key|access[-_]?key|private[-_]?key|auth(?!or)|bearer|credential|cookie|session[-_]?id)"
+
+private func regex(_ pattern: String) -> NSRegularExpression {
+    try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+}
+
+private let secretFlag = regex("^--?[\\w.-]*\(secretWord)[\\w.-]*$")
+/// Each pattern keeps group 1 and masks the rest of the match.
+private let secretPatterns = [
+    // Authorization: Bearer x / Cookie: x
+    regex("((?:authorization|cookie|x-[\\w-]*(?:key|token))\\s*:\\s*)[^'\"]+"),
+    // --token=x, TOKEN=x, password: x, ?token=x&
+    regex("([\\w.-]*\(secretWord)[\\w.-]*\\s*[=:]\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s&'\"]+)"),
+    // --token x inside one string, as in sh -c "tool --token x"
+    regex("(--?[\\w.-]*\(secretWord)[\\w.-]*\\s+)(?:\"[^\"]*\"|'[^']*'|[^\\s'\"-][^\\s'\"]*)"),
+    // https://user:password@host
+    regex("(://)[^/\\s@]+(?=@)"),
+    // Well-known key shapes
+    regex("()\\b(?:(?:sk|pk|rk)[-_][\\w-]{8,}|gh[pousr]_\\w{8,}|github_pat_\\w+|glpat-[\\w-]+|xox[a-z]-[\\w-]+|npm_\\w{8,}|hf_\\w{8,}|AKIA\\w{8,}|AIza[\\w-]{8,}|eyJ[\\w-]+\\.[\\w-]+\\.?[\\w-]*)"),
+    // Any long run of letters and digits that is not part of a path
+    regex("()(?<![\\w/+.=-])(?=[\\w+=-]*\\d)(?=[\\w+=-]*[a-z])[\\w+=-]{32,}"),
+]
+
+/// Hides values in a command line that look like secrets. Best effort: it prefers hiding too much.
+public func maskSecrets(_ args: [String]) -> [String] {
+    var hideNext = false
+    let program = args.first.map { ($0 as NSString).lastPathComponent } ?? ""
+    return args.enumerated().map { index, arg in
+        if index == 0 { return arg }
+        if hideNext {
+            hideNext = false
+            if !arg.hasPrefix("-") { return "***" }
+        }
+        let whole = NSRange(arg.startIndex..., in: arg)
+        if secretFlag.firstMatch(in: arg, range: whole) != nil { hideNext = true; return arg }
+        if program == "sshpass", arg == "-p" { hideNext = true; return arg }
+        if program == "curl", ["-u", "--user", "-b"].contains(arg) { hideNext = true; return arg }
+        if program.hasPrefix("mysql") || program.hasPrefix("mariadb") || program == "sshpass",
+           arg.hasPrefix("-p"), arg.count > 2 { return "-p***" }
+        return secretPatterns.reduce(arg) { text, pattern in
+            pattern.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1***")
+        }
+    }
+}
+
+/// A command line a person can read: quoted where needed and shortened.
+public func commandLine(_ args: [String], limit: Int = 160) -> String {
+    let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./-_*~")
+    let text = args.map { arg in
+        !arg.isEmpty && arg.unicodeScalars.allSatisfy(safe.contains) ? arg : "'" + arg.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }.joined(separator: " ")
+    return text.count > limit ? text.prefix(limit - 1) + "…" : text
+}
+
+/// Rewrites a log line so that it shows its shape and nothing else: every word becomes `x` except
+/// the keys, record names and service names that whoasked needs in order to learn a new format.
+public func redact(_ message: String) -> String {
+    let keep = regex("^(?:AUTHREQ_[A-Z_]+|kTCCService\\w*|TCCDProcess|Sub|Resp|Obj|REQUEST_MSG|AttributionChain|ReqResult)$")
+    let words = regex("[\\p{L}\\p{N}\\p{M}_]+")
+    let text = message as NSString
+    var out = "", end = 0
+    for match in words.matches(in: message, range: NSRange(location: 0, length: text.length)) {
+        let word = text.substring(with: match.range)
+        out += text.substring(with: NSRange(location: end, length: match.range.location - end))
+        end = match.range.location + match.range.length
+        let isKey = end < text.length && text.character(at: end) == 0x3D // "="
+            && word.range(of: "^[a-z]+(?:ID|Value|Reason|Version|_[a-z]+)*$", options: .regularExpression) != nil
+        if isKey || keep.firstMatch(in: word, range: NSRange(location: 0, length: match.range.length)) != nil { out += word }
+        else { out += word.allSatisfy(\.isNumber) ? "0" : "x" }
+    }
+    return printable(out + text.substring(from: end))
+}

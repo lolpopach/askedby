@@ -1,0 +1,104 @@
+import Foundation
+
+/// Plain text for people. Every value that came from another program goes through `printable`.
+public struct Renderer {
+    public var color: Bool
+    public var home: String
+    public var timeZone: TimeZone
+
+    public init(color: Bool, home: String, timeZone: TimeZone = .current) {
+        self.color = color; self.home = home; self.timeZone = timeZone
+    }
+
+    func bold(_ s: String) -> String { color ? "\u{1B}[1m\(s)\u{1B}[0m" : s }
+    func dim(_ s: String) -> String { color ? "\u{1B}[2m\(s)\u{1B}[0m" : s }
+
+    public func clock(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = timeZone; f.dateFormat = "HH:mm:ss"
+        return f.string(from: date)
+    }
+
+    func short(_ path: String) -> String {
+        printable(!home.isEmpty && path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path)
+    }
+
+    private func command(_ step: Event.Step) -> String {
+        guard let args = step.command, !args.isEmpty else { return printable(step.name) }
+        return printable(commandLine([step.name] + args.dropFirst().map { !home.isEmpty ? $0.replacingOccurrences(of: home + "/", with: "~/") : $0 }))
+    }
+
+    public func text(_ e: Event) -> String {
+        var rows: [(String, [String])] = []
+        let blamed = e.blamed.map { printable($0.name) } ?? "the app"
+
+        if let p = e.askedBy {
+            rows.append(("asked by", describe(p)))
+        } else {
+            rows.append(("asked by", [e.askedByNote ?? "not in the log"]))
+        }
+        if let b = e.blamed {
+            if b.pid == e.askedBy?.pid { rows.append(("macOS blames", ["the same process"])) }
+            else { rows.append(("macOS blames", describe(b))) }
+        }
+        var chain: [String] = []
+        for (depth, step) in e.ancestry.enumerated() {
+            chain.append(String(repeating: "  ", count: max(0, depth - 1)) + (depth > 0 ? "└ " : "") + command(step) + dim("  \(step.pid)"))
+        }
+        if let note = e.ancestryNote { chain.append(printable(note)) }
+        if !chain.isEmpty { rows.append(("started by", chain)) }
+        if let candidates = e.candidates, !candidates.isEmpty {
+            rows.append(("part of it now", candidates.map { command($0) + dim("  \($0.pid)") } + ["Any of these may have sent the traffic, or one that has exited."]))
+        }
+        if let allow = e.allow {
+            var lines = ["\(blamed) can \(printable(allow))."]
+            if e.kind != .check {
+                lines.append(e.blamed != nil && e.askedBy != nil && e.blamed?.pid != e.askedBy?.pid
+                    ? "So can every program that runs as part of \(blamed), not only \(printable(e.askedBy!.name))."
+                    : "So can every program that runs as part of \(blamed).")
+            }
+            rows.append(("if allowed", lines))
+        } else {
+            rows.append(("if allowed", ["whoasked has no description of \(printable(e.service))."]))
+        }
+        rows.append(("undo", [e.settings.map { "System Settings > Privacy & Security > \($0)" } ?? "whoasked does not know the settings page for this permission."]))
+        if let a = e.answer { rows.append(("answer", [a.text])) }
+        else if e.kind == .prompt { rows.append(("answer", ["none in the log"])) }
+        switch e.kind {
+        case .maybe: rows.append(("note", ["macOS had no stored answer, so it may have prompted. The log line that would", "prove it is missing: macOS drops those within minutes."]))
+        case .localNetwork: rows.append(("note", ["Blocked \(e.count ?? 1) time\(e.count == 1 ? "" : "s"). macOS does not log whether it showed a prompt."]))
+        case .prompt where e.delayed: rows.append(("note", ["macOS held this prompt back, for example because the screen was locked.", "It may not have been visible."]))
+        default: break
+        }
+        if !e.unreadable.isEmpty { rows.append(("log line", e.unreadable.prefix(3).map { printable($0) })) }
+
+        let title = [Event.Kind.prompt: "", .maybe: " (possible prompt)", .check: " (silent check)", .localNetwork: " (blocked)"][e.kind]!
+        var out = bold("\(clock(e.time))  \(printable(e.serviceName))\(title)") + "\n"
+        if let t = e.target { out += "          to control \(printable(t))\n" }
+        out += "\n"
+        for (label, lines) in rows {
+            for (i, line) in lines.enumerated() {
+                let left = (i == 0 ? label : "").padding(toLength: 14, withPad: " ", startingAt: 0)
+                out += "  " + dim(left) + "  " + line + "\n"
+            }
+        }
+        return out
+    }
+
+    private func describe(_ p: Event.Process) -> [String] {
+        [bold(printable(p.name)) + ", pid \(p.pid)" + (p.running ? "" : " (already exited)")]
+            + (p.path.map { [short($0)] } ?? []) + (p.signature.map { [printable($0)] } ?? [])
+    }
+
+    /// One line for `watch` when an answer arrives.
+    public func answerLine(_ e: Event) -> String {
+        "\(clock(e.time))  \(printable(e.serviceName)), asked by \(printable(e.askedBy?.name ?? "unknown")): \(bold(e.answer?.text ?? "no answer"))\n"
+    }
+}
+
+/// "30s", "5m", "1h", "2d" in seconds.
+public func parseDuration(_ s: String) -> TimeInterval? {
+    guard let unit = s.last.flatMap({ ["s": 1.0, "m": 60, "h": 3600, "d": 86400][$0] }),
+          let n = Int(s.dropLast()), n > 0, n <= 100_000 else { return nil }
+    return Double(n) * unit
+}
