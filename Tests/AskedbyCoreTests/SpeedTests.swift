@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import WhoaskedCore
+@testable import AskedbyCore
 
 @Suite struct Speed {
     /// `sh -c` with a whole script as its argument is common. The masking patterns must not choke on it.

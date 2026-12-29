@@ -1,5 +1,5 @@
 import Foundation
-import WhoaskedCore
+import AskedbyCore
 
 /// Follows the log and explains each prompt as it appears.
 final class Watcher {

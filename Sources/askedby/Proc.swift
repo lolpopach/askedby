@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import WhoaskedCore
+import AskedbyCore
 
 /// A running process, read from the kernel.
 struct Proc {

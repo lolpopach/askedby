@@ -2,13 +2,13 @@
 import PackageDescription
 
 let package = Package(
-    name: "whoasked",
+    name: "askedby",
     platforms: [.macOS(.v13)],
     targets: [
         // Pure: parsing, correlation, wording. No processes, no files, no clock.
-        .target(name: "WhoaskedCore", resources: [.embedInCode("services.json")]),
+        .target(name: "AskedbyCore", resources: [.embedInCode("services.json")]),
         // Everything that touches the machine.
-        .executableTarget(name: "whoasked", dependencies: ["WhoaskedCore"]),
-        .testTarget(name: "WhoaskedCoreTests", dependencies: ["WhoaskedCore"], resources: [.copy("Fixtures")]),
+        .executableTarget(name: "askedby", dependencies: ["AskedbyCore"]),
+        .testTarget(name: "AskedbyCoreTests", dependencies: ["AskedbyCore"], resources: [.copy("Fixtures")]),
     ]
 )

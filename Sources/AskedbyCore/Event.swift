@@ -1,6 +1,6 @@
 import Foundation
 
-/// What whoasked reports. This is also the `--json` format: see docs/json.md before changing a name.
+/// What askedby reports. This is also the `--json` format: see docs/json.md before changing a name.
 public struct Event: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable { case prompt, maybe, check, localNetwork = "local-network" }
 
@@ -9,7 +9,7 @@ public struct Event: Codable, Equatable, Sendable {
         public var pid: Int32
         public var path: String?
         public var identifier: String?
-        /// The same process, still alive when whoasked looked.
+        /// The same process, still alive when askedby looked.
         public var running: Bool
         public var signature: String?
         public init(name: String, pid: Int32, path: String?, identifier: String?, running: Bool, signature: String?) {
@@ -66,7 +66,7 @@ public struct Event: Codable, Equatable, Sendable {
     public var delayed: Bool
     /// Local network only: how often traffic was blocked.
     public var count: Int?
-    /// The log lines, when whoasked could not read them reliably.
+    /// The log lines, when askedby could not read them reliably.
     public var unreadable: [String]
 
     public init(kind: Kind, time: Date, service: String) {
@@ -77,17 +77,17 @@ public struct Event: Codable, Equatable, Sendable {
     }
 }
 
-/// The top level of `whoasked --json`.
+/// The top level of `askedby --json`.
 public struct Report: Codable, Sendable {
     public var schema = 1
-    public var whoasked: String
+    public var askedby: String
     public var from: Date
     public var to: Date
     /// Oldest line in the log that can prove a prompt. Anything before it is lost.
     public var promptLinesSince: Date?
     public var events: [Event]
     public init(version: String, from: Date, to: Date, promptLinesSince: Date?, events: [Event]) {
-        whoasked = version; self.from = from; self.to = to; self.promptLinesSince = promptLinesSince; self.events = events
+        askedby = version; self.from = from; self.to = to; self.promptLinesSince = promptLinesSince; self.events = events
     }
 }
 

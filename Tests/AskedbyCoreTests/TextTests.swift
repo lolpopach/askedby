@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import WhoaskedCore
+@testable import AskedbyCore
 
 @Suite struct Secrets {
     @Test(arguments: [
@@ -66,7 +66,7 @@ import Testing
         #expect(back["target"] as? String == Self.evil)
     }
 
-    @Test func textSaysWhoAskedAndWhoGetsThePermission() {
+    @Test func textNamesTheAskerAndWhoGetsThePermission() {
         var e = Event(kind: .prompt, time: Date(timeIntervalSince1970: 0), service: "kTCCServiceSystemPolicyDocumentsFolder")
         e.askedBy = .init(name: "node", pid: 40, path: "/Users/me/bin/node", identifier: nil, running: true, signature: nil)
         e.blamed = .init(name: "Terminal", pid: 10, path: "/System/Terminal", identifier: nil, running: true, signature: nil)

@@ -64,9 +64,9 @@ public struct Renderer {
             }
             rows.append(("if allowed", lines))
         } else {
-            rows.append(("if allowed", ["whoasked has no description of \(printable(e.service))."]))
+            rows.append(("if allowed", ["askedby has no description of \(printable(e.service))."]))
         }
-        rows.append(("undo", [e.settings.map { "System Settings > Privacy & Security > \($0)" } ?? "whoasked does not know the settings page for this permission."]))
+        rows.append(("undo", [e.settings.map { "System Settings > Privacy & Security > \($0)" } ?? "askedby does not know the settings page for this permission."]))
         if let a = e.answer { rows.append(("answer", [a.text])) }
         else if e.kind == .prompt { rows.append(("answer", ["none logged so far"])) }
         switch e.kind {

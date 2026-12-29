@@ -1,5 +1,5 @@
 import Foundation
-import WhoaskedCore
+import AskedbyCore
 
 struct LogFailure: Error { let message: String }
 

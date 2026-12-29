@@ -1,5 +1,5 @@
 import Foundation
-import WhoaskedCore
+import AskedbyCore
 
 /// Adds what the machine knows (live processes, signatures) to what the log says.
 struct Inspector {
@@ -32,12 +32,12 @@ struct Inspector {
                     e.ancestryNote = "\(line[0].proc.name)'s parent is launchd or has exited, so its link to \(e.blamed?.name ?? "the app") cannot be shown."
                 }
             } else {
-                e.ancestryNote = "unknown: \(e.askedBy!.name) had already exited. Run `whoasked watch` to catch the next one."
+                e.ancestryNote = "unknown: \(e.askedBy!.name) had already exited. Run `askedby watch` to catch the next one."
             }
         } else if r.isAmbiguous {
             e.askedByNote = "cannot tell: the log line can be read in more than one way."
         } else if !r.unreadable.isEmpty {
-            e.askedByNote = "cannot tell: whoasked does not know this log format."
+            e.askedByNote = "cannot tell: askedby does not know this log format."
         }
         e.allow = Service.find(e.service)?.allow.replacingOccurrences(of: "{target}", with: e.target ?? "another app")
         return e

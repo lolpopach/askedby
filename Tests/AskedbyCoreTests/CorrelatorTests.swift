@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import WhoaskedCore
+@testable import AskedbyCore
 
 let tccd = "/System/Library/PrivateFrameworks/TCC.framework/Support/tccd"
 let agent = "/usr/libexec/UserEventAgent"
@@ -185,7 +185,7 @@ func promptLines(app: String = "/Applications/Term.app/Contents/MacOS/Term", chi
         #expect(c.requests.map(\.kind) == [.check])
     }
 
-    /// Someone clicks Allow and runs whoasked minutes later: the AUTHREQ lines are gone, the others are not.
+    /// Someone clicks Allow and runs askedby minutes later: the AUTHREQ lines are gone, the others are not.
     @Test(arguments: [(2, 2, 30.0, Request.Kind.prompt), (0, 2, 30, .prompt), (0, 13, 30, .maybe), (1, 0, 0.01, .check), (0, 5, 0.01, .check)])
     func answeredPromptsAreFoundAfterTheProofExpired(value: Int, reason: Int, delay: Double, kind: Request.Kind) {
         let c = feed(["REQUEST_MSG: msgID=614.1, msg={\n\tservice=\"kTCCServiceSystemPolicyDocumentsFolder\"\n\tfunction=\"TCCAccessRequest\"\n}",

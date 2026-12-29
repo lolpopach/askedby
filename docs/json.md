@@ -3,17 +3,17 @@
 Fields are only added within a schema number. Optional fields are left out when there is no value.
 Times are ISO 8601 in UTC with milliseconds.
 
-`whoasked --json` prints one object:
+`askedby --json` prints one object:
 
 | Field | Meaning |
 |---|---|
 | `schema` | `1` |
-| `whoasked` | version |
+| `askedby` | version |
 | `from`, `to` | the time span that was asked for |
 | `promptLinesSince` | oldest log line that can prove a prompt. Prompts before it are lost. Missing if there is none |
 | `events` | list of events, oldest first |
 
-`whoasked watch --json` prints one event per line. When there is news about a prompt (an answer, or macOS held it back), the same event is printed again with the new values. `ancestry` and `askedBy.pid` stay the same; `time` is the time of the answer.
+`askedby watch --json` prints one event per line. When there is news about a prompt (an answer, or macOS held it back), the same event is printed again with the new values. `ancestry` and `askedBy.pid` stay the same; `time` is the time of the answer.
 
 An event:
 
@@ -40,4 +40,4 @@ An event:
 
 `command` is what the process reports about itself, with likely secrets replaced by `***`.
 
-`whoasked permissions --json` prints the table in [services.json](../Sources/WhoaskedCore/services.json).
+`askedby permissions --json` prints the table in [services.json](../Sources/AskedbyCore/services.json).
