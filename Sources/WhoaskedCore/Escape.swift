@@ -32,9 +32,10 @@ private let secretPatterns = [
     // Authorization: Bearer x / Cookie: x
     regex("((?:authorization|cookie|x-[\\w-]*(?:key|token))\\s*:\\s*)[^'\"]+"),
     // --token=x, TOKEN=x, password: x, ?token=x&
-    regex("([\\w.-]*\(secretWord)[\\w.-]*\\s*[=:]\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s&'\"]+)"),
+    // The look-behind lets a match start only at the start of a word. Without it a long word takes seconds.
+    regex("((?<![\\w.-])[\\w.-]*\(secretWord)[\\w.-]*\\s*[=:]\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s&'\"]+)"),
     // --token x inside one string, as in sh -c "tool --token x"
-    regex("(--?[\\w.-]*\(secretWord)[\\w.-]*\\s+)(?:\"[^\"]*\"|'[^']*'|[^\\s'\"-][^\\s'\"]*)"),
+    regex("((?<![\\w.-])--?[\\w.-]*\(secretWord)[\\w.-]*\\s+)(?:\"[^\"]*\"|'[^']*'|[^\\s'\"-][^\\s'\"]*)"),
     // https://user:password@host
     regex("(://)[^/\\s@]+(?=@)"),
     // Well-known key shapes
@@ -43,25 +44,38 @@ private let secretPatterns = [
     regex("()(?<![\\w/+.=-])(?=[\\w+=-]*\\d)(?=[\\w+=-]*[a-z])[\\w+=-]{32,}"),
 ]
 
+/// Whole scripts are passed as arguments, and matching patterns against them is slow. Cuts at a space,
+/// so that no half of a secret is left that the patterns would not recognise.
+private func cut(_ arg: String, to limit: Int = 1000) -> String {
+    guard arg.utf8.count > limit else { return arg }
+    let head = arg.prefix(limit)
+    return head.lastIndex(where: \.isWhitespace).map { head[..<$0] + " …" } ?? "…"
+}
+
 /// Hides values in a command line that look like secrets. Best effort: it prefers hiding too much.
-public func maskSecrets(_ args: [String]) -> [String] {
+public func maskSecrets(_ arguments: [String]) -> [String] {
+    let args = arguments.prefix(100).map { cut($0) }
     var hideNext = false
     let program = args.first.map { ($0 as NSString).lastPathComponent } ?? ""
     return args.enumerated().map { index, arg in
-        if index == 0 { return arg }
         if hideNext {
             hideNext = false
             if !arg.hasPrefix("-") { return "***" }
         }
+        if index == 0 { return maskPatterns(arg) } // programs such as npm put their whole command line here
         let whole = NSRange(arg.startIndex..., in: arg)
         if secretFlag.firstMatch(in: arg, range: whole) != nil { hideNext = true; return arg }
         if program == "sshpass", arg == "-p" { hideNext = true; return arg }
         if program == "curl", ["-u", "--user", "-b"].contains(arg) { hideNext = true; return arg }
         if program.hasPrefix("mysql") || program.hasPrefix("mariadb") || program == "sshpass",
            arg.hasPrefix("-p"), arg.count > 2 { return "-p***" }
-        return secretPatterns.reduce(arg) { text, pattern in
-            pattern.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1***")
-        }
+        return maskPatterns(arg)
+    }
+}
+
+private func maskPatterns(_ arg: String) -> String {
+    secretPatterns.reduce(arg) { text, pattern in
+        pattern.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1***")
     }
 }
 

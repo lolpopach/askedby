@@ -5,8 +5,7 @@ import WhoaskedCore
 final class Watcher {
     private let correlator = Correlator()
     private var inspector = Inspector()
-    private var children: [ObjectIdentifier: [Proc]] = [:]
-    private var steps: [ObjectIdentifier: [Event.Step]] = [:]
+    private var captured: [ObjectIdentifier: [Captured]] = [:]
     private var shown: [ObjectIdentifier: Event] = [:]
     private var shownBlocks = Set<String>()
     private var stream: Process?
@@ -14,7 +13,7 @@ final class Watcher {
     private var stopping = false
     private var last = Date()
     private let all: Bool
-    private let emit: (Event, _ isAnswer: Bool) -> Void
+    private let emit: (Event, _ isUpdate: Bool) -> Void
 
     init(all: Bool, emit: @escaping (Event, Bool) -> Void) { self.all = all; self.emit = emit }
 
@@ -65,9 +64,8 @@ final class Watcher {
         guard let r = correlator.ingest(entry) else { return }
         let id = ObjectIdentifier(r)
         // First thing: a short-lived process may be gone a moment later.
-        if let asker = r.asker, children[id]?.last?.pid != asker.pid, let p = Proc.at(r.time, pid: asker.pid, path: asker.path) {
-            children[id] = p.ancestry
-            steps[id] = children[id]!.map(\.step)
+        if let asker = r.asker, captured[id]?.last?.proc.pid != asker.pid, let p = Proc.at(r.time, pid: asker.pid, path: asker.path) {
+            captured[id] = p.ancestry.map(Captured.init)
         }
         if var event = shown[id] {
             if event.answer == nil, let result = r.result {
@@ -75,9 +73,13 @@ final class Watcher {
                 event.answer = Event.Answer(value: result.value, reason: result.reason)
                 shown[id] = event
                 emit(event, true)
+            } else if r.delayed, !event.delayed {
+                event.delayed = true
+                shown[id] = event
+                emit(event, true)
             }
         } else if r.kind == .prompt || (all && r.result != nil) {
-            let event = inspector.event(r, captured: children[id], capturedSteps: steps[id])
+            let event = inspector.event(r, captured: captured[id])
             shown[id] = event
             emit(event, false)
         }
@@ -88,8 +90,7 @@ final class Watcher {
     private func tidy(_ now: Date) {
         correlator.forget(before: now.addingTimeInterval(-60), keep: { self.shown[ObjectIdentifier($0)] != nil && now.timeIntervalSince($0.time) < 86400 && $0.result == nil })
         let alive = Set(correlator.requests.map(ObjectIdentifier.init))
-        children = children.filter { alive.contains($0.key) }
-        steps = steps.filter { alive.contains($0.key) }
+        captured = captured.filter { alive.contains($0.key) }
         shown = shown.filter { alive.contains($0.key) }
     }
 }

@@ -31,10 +31,9 @@ enum LogTool {
         var buffer = Data()
         while case let chunk = handle.availableData, !chunk.isEmpty {
             buffer.append(chunk)
-            while let end = buffer.firstIndex(of: 0x0A) {
-                body(buffer[buffer.startIndex..<end])
-                buffer = Data(buffer[(end + 1)...])
-            }
+            guard let end = buffer.lastIndex(of: 0x0A) else { continue }
+            buffer[..<end].split(separator: 0x0A).forEach { body(Data($0)) }
+            buffer = Data(buffer[(end + 1)...])
         }
         if !buffer.isEmpty { body(buffer) }
     }

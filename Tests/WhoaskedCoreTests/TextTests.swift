@@ -18,9 +18,19 @@ import Testing
         (["x", "--token", "--verbose"], ["x", "--token", "--verbose"]),
         (["git", "commit", "--author=Bob", "-m", "fix"], ["git", "commit", "--author=Bob", "-m", "fix"]),
         (["node", "/a/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b/index.js"], ["node", "/a/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b/index.js"]),
+        (["npm install --token abc", "", ""], ["npm install --token ***", "", ""]),
         ([], []),
     ])
     func masked(input: [String], expected: [String]) { #expect(maskSecrets(input) == expected) }
+}
+
+@Suite struct LongArguments {
+    @Test func aSecretAtTheCutDoesNotSurvive() {
+        let secret = "ghp_" + String(repeating: "a1", count: 40)
+        for pad in 900...1005 {
+            #expect(!maskSecrets(["sh", "-c", String(repeating: "x", count: pad) + " " + secret])[2].contains("ghp_a"))
+        }
+    }
 }
 
 @Suite struct Output {
@@ -45,7 +55,7 @@ import Testing
     @Test func nothingHostileReachesTheTerminal() {
         let bad = CharacterSet(charactersIn: "\u{1B}\u{9B}\u{202E}\u{200B}\u{07}\r")
         let r = Renderer(color: false, home: "/Users/me")
-        for text in [r.text(hostileEvent()), r.answerLine(hostileEvent()), json(hostileEvent(), pretty: true), json(hostileEvent(), pretty: false)] {
+        for text in [r.text(hostileEvent()), r.updateLine(hostileEvent()), json(hostileEvent(), pretty: true), json(hostileEvent(), pretty: false)] {
             #expect(text.unicodeScalars.allSatisfy { !bad.contains($0) })
         }
         #expect(!json(hostileEvent(), pretty: false).contains("\n"))
@@ -60,7 +70,8 @@ import Testing
         var e = Event(kind: .prompt, time: Date(timeIntervalSince1970: 0), service: "kTCCServiceSystemPolicyDocumentsFolder")
         e.askedBy = .init(name: "node", pid: 40, path: "/Users/me/bin/node", identifier: nil, running: true, signature: nil)
         e.blamed = .init(name: "Terminal", pid: 10, path: "/System/Terminal", identifier: nil, running: true, signature: nil)
-        e.ancestry = [.init(pid: 10, name: "Terminal", path: nil, command: nil), .init(pid: 40, name: "node", path: nil, command: ["node", "post install.js"])]
+        e.ancestry = [.init(pid: 10, name: "Terminal", path: nil, command: nil), .init(pid: 30, name: "node", path: nil, command: ["npm install", "", ""]),
+                      .init(pid: 40, name: "node", path: nil, command: ["node", "post install.js"])]
         e.allow = Service.find(e.service)?.allow
         e.answer = .init(value: 2, reason: 2)
         #expect(Renderer(color: false, home: "/Users/me", timeZone: TimeZone(identifier: "UTC")!).text(e) == """
@@ -71,7 +82,8 @@ import Testing
               macOS blames    Terminal, pid 10
                               /System/Terminal
               started by      Terminal  10
-                              └ node 'post install.js'  40
+                              └ node (npm install)  30
+                                └ node 'post install.js'  40
               if allowed      Terminal can read, change and delete files in your Documents folder.
                               So can every program that runs as part of Terminal, not only node.
               undo            System Settings > Privacy & Security > Files & Folders

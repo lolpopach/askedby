@@ -24,7 +24,11 @@ public struct Renderer {
     }
 
     private func command(_ step: Event.Step) -> String {
-        guard let args = step.command, !args.isEmpty else { return printable(step.name) }
+        guard let args = step.command, let title = args.first else { return printable(step.name) }
+        // npm and others replace their command line with one title and leave the rest empty.
+        if args.dropFirst().allSatisfy(\.isEmpty), title.contains(" "), !title.hasPrefix("/") {
+            return printable("\(step.name) (\(title))")
+        }
         return printable(commandLine([step.name] + args.dropFirst().map { !home.isEmpty ? $0.replacingOccurrences(of: home + "/", with: "~/") : $0 }))
     }
 
@@ -63,7 +67,7 @@ public struct Renderer {
         }
         rows.append(("undo", [e.settings.map { "System Settings > Privacy & Security > \($0)" } ?? "whoasked does not know the settings page for this permission."]))
         if let a = e.answer { rows.append(("answer", [a.text])) }
-        else if e.kind == .prompt { rows.append(("answer", ["none in the log"])) }
+        else if e.kind == .prompt { rows.append(("answer", ["none logged so far"])) }
         switch e.kind {
         case .maybe: rows.append(("note", ["macOS had no stored answer, so it may have prompted. The log line that would", "prove it is missing: macOS drops those within minutes."]))
         case .localNetwork: rows.append(("note", ["Blocked \(e.count ?? 1) time\(e.count == 1 ? "" : "s"). macOS does not log whether it showed a prompt."]))
@@ -90,9 +94,10 @@ public struct Renderer {
             + (p.path.map { [short($0)] } ?? []) + (p.signature.map { [printable($0)] } ?? [])
     }
 
-    /// One line for `watch` when an answer arrives.
-    public func answerLine(_ e: Event) -> String {
-        "\(clock(e.time))  \(printable(e.serviceName)), asked by \(printable(e.askedBy?.name ?? "unknown")): \(bold(e.answer?.text ?? "no answer"))\n"
+    /// One line for `watch` when there is news about a prompt that was already shown.
+    public func updateLine(_ e: Event) -> String {
+        let news = e.answer?.text ?? "held back by macOS, for example because the screen is locked"
+        return "\(clock(e.time))  \(printable(e.serviceName)), asked by \(printable(e.askedBy?.name ?? "unknown")): \(bold(news))\n"
     }
 }
 

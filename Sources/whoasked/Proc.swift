@@ -59,7 +59,7 @@ struct Proc {
         return args
     }
 
-    var step: Event.Step { Event.Step(pid: pid, name: name, path: path, command: arguments.map(maskSecrets)) }
+    var step: Event.Step { Captured(self).step }
 
     /// This process and everything above it, outermost first, without launchd.
     var ancestry: [Proc] {
@@ -95,4 +95,12 @@ func displayName(_ path: String) -> String {
             ?? ((parts[0] as NSString).lastPathComponent as NSString).deletingPathExtension
     }
     return (path as NSString).lastPathComponent
+}
+
+/// A process with its command line, read while it was alive. Masking is slow, so it waits until the step is shown.
+struct Captured {
+    let proc: Proc
+    let arguments: [String]?
+    init(_ proc: Proc) { self.proc = proc; arguments = proc.arguments }
+    var step: Event.Step { Event.Step(pid: proc.pid, name: proc.name, path: proc.path, command: arguments.map(maskSecrets)) }
 }

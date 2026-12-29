@@ -12,7 +12,7 @@ struct Inspector {
     }
 
     /// `captured` is the ancestry taken while the request was fresh (watch mode).
-    mutating func event(_ r: Request, captured: [Proc]? = nil, capturedSteps: [Event.Step]? = nil) -> Event {
+    mutating func event(_ r: Request, captured: [Captured]? = nil) -> Event {
         var e = Event(kind: [.prompt: .prompt, .maybe: .maybe, .check: .check][r.kind]!, time: r.time, service: r.service ?? "unknown permission")
         e.grantee = r.isAmbiguous ? nil : r.grantee
         e.delayed = r.delayed
@@ -24,11 +24,10 @@ struct Inspector {
         if let a = r.asker {
             let live = Proc.at(r.time, pid: a.pid, path: a.path)
             e.askedBy = process(a.pid, a.path, a.identifier, live)
-            let line = captured ?? live?.ancestry
-            if let line, !line.isEmpty {
-                e.ancestry = capturedSteps ?? line.map(\.step)
-                if let blamed = r.blamedApp, !line.contains(where: { $0.pid == blamed.pid }) {
-                    e.ancestryNote = "\(line[0].name)'s parent is launchd or has exited, so its link to \(e.blamed?.name ?? "the app") cannot be shown."
+            if let line = captured ?? live?.ancestry.map(Captured.init), !line.isEmpty {
+                e.ancestry = line.map(\.step)
+                if let blamed = r.blamedApp, !line.contains(where: { $0.proc.pid == blamed.pid }) {
+                    e.ancestryNote = "\(line[0].proc.name)'s parent is launchd or has exited, so its link to \(e.blamed?.name ?? "the app") cannot be shown."
                 }
             } else {
                 e.ancestryNote = "unknown: \(e.askedBy!.name) had already exited. Run `whoasked watch` to catch the next one."

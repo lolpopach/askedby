@@ -20,7 +20,9 @@ func signature(of path: String) -> String {
     if status == errSecCSUnsigned { return "not signed" }
     guard status == errSecSuccess else { return "signature not valid (error \(status))" }
 
-    func meets(_ r: SecRequirement) -> Bool { SecStaticCodeCheckValidity(code, flags, r) == errSecSuccess }
+    // The file has just been checked, so the rest only looks at the certificates.
+    let basic = SecCSFlags(rawValue: kSecCSDoNotValidateResources | kSecCSDoNotValidateExecutable)
+    func meets(_ r: SecRequirement) -> Bool { SecStaticCodeCheckValidity(code, basic, r) == errSecSuccess }
     if meets(apple) { return "signed by Apple, part of macOS" }
     var raw: CFDictionary?
     SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &raw)

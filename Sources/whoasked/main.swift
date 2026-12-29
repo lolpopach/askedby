@@ -81,9 +81,9 @@ case "permissions":
 
 case "watch":
     if !LogTool.isAdmin { fail(3, "cannot read the system log." + logHelp) }
-    let w = Watcher(all: all) { event, isAnswer in
-        if asJSON { output(json(event, pretty: false) + "\n") } else { output((isAnswer ? renderer.answerLine(event) : renderer.text(event)) + "\n") }
-        if !isAnswer, event.kind == .prompt, !event.unreadable.isEmpty { warn("please send the output of `whoasked report` with a bug report. It is anonymised.") }
+    let w = Watcher(all: all) { event, isUpdate in
+        if asJSON { output(json(event, pretty: false) + "\n") } else { output((isUpdate ? renderer.updateLine(event) : renderer.text(event)) + "\n") }
+        if !isUpdate, event.kind == .prompt, !event.unreadable.isEmpty { warn("please send the output of `whoasked report` with a bug report. It is anonymised.") }
     }
     watcher = w
     var sources: [DispatchSourceSignal] = []
