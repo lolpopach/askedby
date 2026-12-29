@@ -70,7 +70,7 @@ public struct Renderer {
         if let a = e.answer { rows.append(("answer", [a.text])) }
         else if e.kind == .prompt { rows.append(("answer", ["none logged so far"])) }
         switch e.kind {
-        case .maybe: rows.append(("note", ["macOS had no stored answer, so it may have prompted. The log line that would", "prove it is missing: macOS drops those within minutes."]))
+        case .maybe: rows.append(("note", ["macOS had no stored answer, so it may have prompted. The log line that would", "prove it is missing: macOS may drop those within minutes."]))
         case .localNetwork: rows.append(("note", ["Blocked \(e.count ?? 1) time\(e.count == 1 ? "" : "s"). macOS does not log whether it showed a prompt."]))
         case .prompt where e.delayed: rows.append(("note", ["macOS held this prompt back, for example because the screen was locked.", "It may not have been visible."]))
         default: break

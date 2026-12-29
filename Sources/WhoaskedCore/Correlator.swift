@@ -27,13 +27,19 @@ public final class Request {
     var preflight: Bool?
     var storedAnswerUnknown = false
     var blamed: Party?
+    var answerDelay: TimeInterval = 0
 
     init(time: Date) { self.time = time }
 
     public var kind: Kind {
         if prompted { return .prompt }
-        // An answer without a prompt line: it was given silently, from a stored decision or a policy.
-        if result != nil || sawContext || neverPrompts || preflight == true || !storedAnswerUnknown { return .check }
+        if sawContext || neverPrompts || preflight == true || !storedAnswerUnknown { return .check }
+        if let result {
+            // No stored answer at first, then one from the user: only a prompt does that.
+            if result.reason == 2 { return .prompt }
+            // tccd answers by itself within milliseconds. Anything slower may have waited for a person.
+            return answerDelay < 1 ? .check : .maybe
+        }
         return .maybe
     }
 
@@ -76,7 +82,7 @@ public final class NetworkBlock {
 public final class Correlator {
     public private(set) var requests: [Request] = []
     public private(set) var blocks: [NetworkBlock] = []
-    /// Oldest line that can prove a prompt. macOS keeps these in memory only, for minutes.
+    /// Oldest line that can prove a prompt. On macOS 27.3.1 these were gone within minutes.
     public private(set) var oldestPromptLine: Date?
     public private(set) var oldestLine: Date?
 
@@ -152,6 +158,7 @@ public final class Correlator {
             // The result can come long after the other lines expired; alone it says nothing.
             guard let r = byMessageID[key(e, field("msgID", in: text) ?? "")] else { return nil }
             r.result = (value, reason)
+            r.answerDelay = e.time.timeIntervalSince(r.time)
             return r
         }
         if m.hasPrefix("REPLY_MSG: ") {
@@ -159,6 +166,7 @@ public final class Correlator {
             guard let value = only(m, "\n\tauth_value=").flatMap(leadingNumber), let reason = only(m, "\n\tauth_reason=").flatMap(leadingNumber),
                   let r = byContext[context(e)] else { return nil }
             r.result = (value, reason)
+            r.answerDelay = e.time.timeIntervalSince(r.time)
             return r
         }
         if let text = after("Handling access request to ", m) {
@@ -198,6 +206,7 @@ public final class Correlator {
     /// For a long-running watch: drop old requests, except those that are still waiting for an answer.
     public func forget(before cutoff: Date, keep: (Request) -> Bool) {
         requests.removeAll { $0.time < cutoff && !keep($0) }
+        blocks.removeAll { $0.last < cutoff.addingTimeInterval(-3600) }
         let alive = Set(requests.map(ObjectIdentifier.init))
         byContext = byContext.filter { alive.contains(ObjectIdentifier($0.value)) }
         byMessageID = byMessageID.filter { alive.contains(ObjectIdentifier($0.value)) }

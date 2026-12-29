@@ -28,12 +28,17 @@ enum LogTool {
     }
 
     static func forEachLine(of handle: FileHandle, _ body: (Data) -> Void) {
-        var buffer = Data()
-        while case let chunk = handle.availableData, !chunk.isEmpty {
-            buffer.append(chunk)
-            guard let end = buffer.lastIndex(of: 0x0A) else { continue }
-            buffer[..<end].split(separator: 0x0A).forEach { body(Data($0)) }
-            buffer = Data(buffer[(end + 1)...])
+        var buffer = Data(), open = true
+        // Foundation frees much of what it hands out only when a pool ends, and `watch` never leaves this loop.
+        while open {
+            autoreleasepool {
+                let chunk = handle.availableData
+                open = !chunk.isEmpty
+                buffer.append(chunk)
+                guard let end = buffer.lastIndex(of: 0x0A) else { return }
+                buffer[..<end].split(separator: 0x0A).forEach { body(Data($0)) }
+                buffer = Data(buffer[(end + 1)...])
+            }
         }
         if !buffer.isEmpty { body(buffer) }
     }

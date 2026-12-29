@@ -3,7 +3,7 @@ class Whoasked < Formula
   homepage "https://github.com/lolpopach/whoasked"
   version "0.1.0"
   url "https://github.com/lolpopach/whoasked/releases/download/v#{version}/whoasked-#{version}-macos-universal.tar.gz"
-  sha256 "de8a6cbc4ca556c97ca94aba8767291f92da7514e0797f8811656fd592993dc1"
+  sha256 "b74fec688e6c93604198501cbdbf8538901135f73e1aaecb8b27c57d26190a9c"
   license "MIT"
 
   depends_on macos: :ventura

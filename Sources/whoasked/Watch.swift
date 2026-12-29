@@ -83,12 +83,13 @@ final class Watcher {
             shown[id] = event
             emit(event, false)
         }
-        if correlator.requests.count > 500 { tidy(entry.time) }
+        if correlator.requests.count > 200 { tidy(entry.time) }
     }
 
     /// Prompts can wait for hours, silent checks are finished at once.
     private func tidy(_ now: Date) {
         correlator.forget(before: now.addingTimeInterval(-60), keep: { self.shown[ObjectIdentifier($0)] != nil && now.timeIntervalSince($0.time) < 86400 && $0.result == nil })
+        shownBlocks.formIntersection(correlator.blocks.map { "\($0.pid) \($0.uuid)" })
         let alive = Set(correlator.requests.map(ObjectIdentifier.init))
         captured = captured.filter { alive.contains($0.key) }
         shown = shown.filter { alive.contains($0.key) }

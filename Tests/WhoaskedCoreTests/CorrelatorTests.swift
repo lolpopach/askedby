@@ -185,6 +185,18 @@ func promptLines(app: String = "/Applications/Term.app/Contents/MacOS/Term", chi
         #expect(c.requests.map(\.kind) == [.check])
     }
 
+    /// Someone clicks Allow and runs whoasked minutes later: the AUTHREQ lines are gone, the others are not.
+    @Test(arguments: [(2, 2, 30.0, Request.Kind.prompt), (0, 2, 30, .prompt), (0, 13, 30, .maybe), (1, 0, 0.01, .check), (0, 5, 0.01, .check)])
+    func answeredPromptsAreFoundAfterTheProofExpired(value: Int, reason: Int, delay: Double, kind: Request.Kind) {
+        let c = feed(["REQUEST_MSG: msgID=614.1, msg={\n\tservice=\"kTCCServiceSystemPolicyDocumentsFolder\"\n\tfunction=\"TCCAccessRequest\"\n}",
+                      "AttributionChain: responsible=\(party("t", 10, "/bin/t", responsible: true)), accessing=\(party("tool", 20, "/bin/tool")), requesting=\(sandboxd),",
+                      "Handling access request to kTCCServiceSystemPolicyDocumentsFolder, from Sub:{t}Resp:\(party("t", 10, "/bin/t", responsible: true)), ReqResult(Auth Right: Unknown (None), promptType: 1)"])
+        c.ingest(entry("REPLY_MSG: msg={\n\tprompt_type=1 (0x1)\n\tauth_value=\(value) (0x0)\n\tauth_version=1 (0x1)\n\tauth_reason=\(reason) (0x0)\n}", at: delay))
+        #expect(c.requests.map(\.kind) == [kind])
+        #expect(c.requests.first?.asker?.pid == 20)
+        #expect(c.requests.first?.result?.value == value)
+    }
+
     @Test func forgettingKeepsOpenPrompts() {
         let c = feed(promptLines() + ["Handling access request to kTCCServiceCamera, from Sub:{x}Resp:\(party("x", 5, "/bin/x")), ReqResult(Auth Right: Denied (x), promptType: 1)"])
         c.forget(before: .distantFuture) { $0.kind == .prompt }

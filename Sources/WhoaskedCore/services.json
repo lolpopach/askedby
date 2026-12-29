@@ -33,6 +33,6 @@
   {"id": "kTCCServiceSystemPolicyRemovableVolumes", "name": "Removable volumes", "allow": "read, change and delete files on USB sticks and other removable volumes", "settings": "Files & Folders"},
   {"id": "kTCCServiceSystemPolicySysAdminFiles", "name": "Administering this Mac", "allow": "change passwords, networking and system settings", "settings": null},
   {"id": "kTCCServiceWebBrowserPublicKeyCredential", "name": "Passkeys", "allow": "use your saved passkeys for any website", "settings": "Passkeys Access for Web Browsers"},
-  {"id": "kTCCServiceWillow", "name": "Home data", "allow": "read and control your HomeKit home", "settings": "HomeKit"},
+  {"id": "kTCCServiceWillow", "name": "Home data", "allow": "read and control your HomeKit home", "settings": "Home"},
   {"id": "LocalNetwork", "name": "Local Network", "allow": "find and connect to devices on your local network", "settings": "Local Network"}
 ]

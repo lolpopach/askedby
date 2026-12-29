@@ -13,7 +13,7 @@ let help = """
       whoasked report [--last <time>]              print an anonymised log snippet for a bug report
 
     OPTIONS
-      --last <time>    30s, 5m, 1h or 2d. macOS itself forgets prompts within minutes.
+      --last <time>    30s, 5m, 1h or 2d. macOS may forget prompts within minutes.
       --all            also show silent checks, which never put anything on screen
       --json           one JSON object, or one per line with watch (docs/json.md)
       -h, --help       this text
@@ -136,7 +136,7 @@ default:
         if let oldest = correlator.oldestPromptLine, oldest.timeIntervalSince(from) > 30 {
             warn("macOS has already dropped its prompt records from before \(renderer.clock(oldest)), \(span) s ago. Older prompts may be missing.")
         } else if correlator.oldestPromptLine == nil {
-            warn("the log holds no prompt records at all for this time. macOS keeps them only for minutes.")
+            warn("the log holds no prompt records at all for this time. macOS may drop them within minutes.")
         }
         if events.isEmpty { warn("to catch the next prompt, leave `whoasked watch` running.") }
     }

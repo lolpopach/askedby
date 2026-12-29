@@ -18,6 +18,8 @@ swift build -c release --product whoasked     # needs only the Command Line Tool
 .build/release/whoasked
 ```
 
+`scripts/test.sh` runs the tests.
+
 Prebuilt universal binary, checked against its SHA-256, into `~/.local/bin` without sudo:
 
 ```sh
@@ -34,7 +36,7 @@ A Homebrew formula is in [Formula/whoasked.rb](Formula/whoasked.rb).
 whoasked
 ```
 
-**Prompts keep coming back.** macOS forgets a prompt within minutes, and the process that asked is often gone sooner. Leave this running and it explains each one as it appears:
+**Prompts keep coming back.** macOS can forget a prompt within minutes, and the process that asked is often gone sooner. Leave this running and it explains each one as it appears:
 
 ```sh
 whoasked watch
@@ -56,7 +58,7 @@ It needs no sudo and no permission of its own. It changes no setting, answers no
 
 ## Limits
 
-- **macOS keeps these log lines in memory only.** On the test Mac the line that proves a prompt lasted between 40 seconds and 3 minutes, related lines 5 to 11 minutes. `whoasked` says how far back the log reached. Without the proof it says "possible prompt".
+- **macOS forgets quickly.** On the test Mac the log line that proves a prompt was gone after 40 seconds to 3 minutes, related lines after 5 to 11 minutes. Other Macs may keep them longer. `whoasked` says how far back the log reached, and says "possible prompt" when the proof is missing.
 - **Local Network prompts name only the app.** macOS logs neither the process that sent the traffic nor whether a prompt was shown. `whoasked` says so, and lists the programs that currently run as part of the app as candidates.
 - **One prompt at a time.** While a prompt waits, for example behind a locked screen, macOS does not log a second process that asks for the same permission.
 - **Logged is not always visible.** macOS can hold a prompt back. `whoasked` reports that when it is logged.
@@ -73,7 +75,7 @@ Measured on an M-series Mac with macOS 27.3.1:
 |---|---|
 | `whoasked` | 1.0 to 1.5 s, almost all of it `/usr/bin/log` |
 | `whoasked watch`, idle | 0.02 s of CPU time per minute, 4.4 MB, plus 3.1 MB for its `log stream` |
-| From log event to output | 15 ms |
+| From log event to output | 15 ms (one prompt) |
 
 `time whoasked` and `ps -o cputime,rss -p <pid>` reproduce the first two.
 
