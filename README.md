@@ -69,15 +69,15 @@ It needs no sudo and no permission of its own. It changes no setting, answers no
 
 ## Cost
 
-Measured on an M-series Mac with macOS 27.3.1:
+Measured on Apple silicon with macOS 27.3.1:
 
 | | |
 |---|---|
 | `whoasked` | 1.0 to 1.5 s, almost all of it `/usr/bin/log` |
-| `whoasked watch`, idle | 0.02 s of CPU time per minute, 4.4 MB, plus 3.1 MB for its `log stream` |
+| `whoasked watch`, 10 minutes without a prompt | 0.18 s of CPU time and 3.6 MB, and the same again for its `log stream` |
 | From log event to output | 15 ms (one prompt) |
 
-`time whoasked` and `ps -o cputime,rss -p <pid>` reproduce the first two.
+`time whoasked`, `ps -o cputime -p <pid>` and `footprint <pid>` reproduce the first two.
 
 ## Compared with
 
