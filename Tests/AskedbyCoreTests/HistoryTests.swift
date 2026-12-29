@@ -150,6 +150,15 @@ private final class Folder {
         #expect(try h.events(now: start).count == 2)
     }
 
+    @Test func noSecretFromALogLineReachesTheDisk() throws {
+        let f = Folder(), h = try f.open()
+        var e = prompt()
+        e.unreadable = ["AUTHREQ_ODD: path=/opt/tool --token hunter2 https://me:hunter2@host/ ghp_abcdefghijklmnop"]
+        try h.append(e, now: start)
+        let text = try String(contentsOfFile: f.history, encoding: .utf8)
+        #expect(text.contains("AUTHREQ_ODD") && !text.contains("hunter2") && !text.contains("ghp_"))
+    }
+
     @Test func oldEventsAreHiddenAtOnceAndThenDeleted() throws {
         let f = Folder(), h = try f.open()
         try h.append(prompt(), now: start)

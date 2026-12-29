@@ -154,7 +154,8 @@ public final class History {
     /// No single event may push out all the others.
     static func trimmed(_ event: Event) -> Event {
         var e = event
-        e.unreadable = event.unreadable.prefix(3).map { String($0.prefix(2000)) }
+        // A log line can quote anything. Command lines were masked when they were read.
+        e.unreadable = event.unreadable.prefix(3).flatMap { maskSecrets([$0]) }
         if json(e, pretty: false).utf8.count > maxLine {
             for i in e.ancestry.indices { e.ancestry[i].command = nil }
             e.candidates = nil

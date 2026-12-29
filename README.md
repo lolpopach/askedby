@@ -15,10 +15,11 @@ macOS 13 or later, an administrator account, no other requirements. Only macOS 2
 ```sh
 git clone https://github.com/lolpopach/askedby && cd askedby
 swift build -c release --product askedby     # needs only the Command Line Tools
-mkdir -p ~/.local/bin && cp .build/release/askedby ~/.local/bin/
+mkdir -p ~/.local/bin && install -m 755 .build/release/askedby ~/.local/bin/
+askedby on
 ```
 
-Any folder in your `PATH` will do. The recorder runs the program from where it is, so put it there before `askedby on`.
+Any folder in your `PATH` will do. The recorder runs the program from where it is. To upgrade, use `install` again, not `cp`: macOS can kill a running program whose file is overwritten.
 
 `scripts/test.sh` runs the tests.
 
@@ -85,7 +86,7 @@ The recorder stops when the program is moved or deleted, and starts again when i
 
 ## Cost
 
-Measured on Apple silicon with macOS 27.3.1:
+Measured on Apple silicon with macOS 27.3.1, on an idle Mac with the screen locked and no new prompt. Expect more while you work:
 
 | | |
 |---|---|
