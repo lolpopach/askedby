@@ -12,7 +12,7 @@ macOS puts the name of the responsible app in the prompt: your terminal, your ed
 
 ## Install
 
-macOS 13 or later and an administrator account. Only macOS 27.3.1 on Apple silicon has been tested, built with Swift 6.4. The tests use Swift Testing and need Swift 6 or later.
+macOS 13 or later and an administrator account. Used on macOS 27.3.1 on Apple silicon, built with Swift 6.4. On macOS 26 with Xcode 26, CI runs the tests and checks requests that show nothing on screen against the real log, but no prompt was ever tried there. The tests use Swift Testing and need Swift 6 or later.
 
 ```sh
 git clone https://github.com/lolpopach/askedby && cd askedby
