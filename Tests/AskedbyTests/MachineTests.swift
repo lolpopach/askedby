@@ -103,7 +103,15 @@ private func spawn(_ path: String, _ argv: [String], _ environment: [String]) th
         defer { kill(pid, SIGKILL); waitpid(pid, nil, 0) }
         let before = try #require(Proc(pid)), captured = Captured(before)
         #expect(captured.arguments == ["tool", "first"] && before.isUnchanged && Signatures().of(before).hasPrefix("ad hoc"))
+        let c = Correlator(), chain = "requesting={TCCDProcess: identifier=tool, pid=\(pid), auid=501, euid=501, binary_path=\(path)},"
+        for m in ["REQUEST_MSG: msgID=\(pid).1, msg={\n\tservice=\"kTCCServiceCamera\"\n\ttarget_token={NULL}\n}", "AttributionChain: " + chain] {
+            c.ingest(LogEntry(time: Date(), process: "/System/Library/PrivateFrameworks/TCC.framework/Support/tccd", pid: 600, thread: 1, activity: 1, message: m))
+        }
+        let r = try #require(c.requests.first), inspector = Inspector(fullArguments: false)
+        #expect(inspector.event(r, captured: [captured]).askedBy?.running == true)
         for _ in 0..<50 where before.isUnchanged { usleep(100_000) }
+        let ended = try #require(inspector.event(r, captured: [captured]).askedBy)
+        #expect(!ended.running && ended.confirmed, "this pid runs the same file, but not the program that asked")
         let after = try #require(Proc(pid))
         #expect(after.path == before.path && after.start == before.start && after.arguments == [path, "second"])
         #expect(after.version != before.version && !before.isUnchanged)

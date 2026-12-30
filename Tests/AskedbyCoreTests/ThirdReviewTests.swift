@@ -83,6 +83,22 @@ import Testing
         #expect(cut.attribution == .refused && open.adding(cut).answer == nil && cut.adding(open).answer == nil)
     }
 
+    /// `askedby` does not look at a process again if the history knows the request. That has to be this request, not an old one.
+    @Test func anOldEntryWithTheSameIDIsAnotherRequest() throws {
+        let start = Self.request("614.1", "kTCCServiceSystemPolicyDocumentsFolder", tool: 20)
+        func event(_ at: Double, _ lines: [String]) throws -> Event {
+            let c = Correlator()
+            lines.forEach { c.ingest(entry($0, at: at)) }
+            return named(try #require(c.requests.first))
+        }
+        let old = try event(0, [start] + promptLines()), list = EventList([old], bootedAt: old.time.addingTimeInterval(4000))
+        #expect(try list.known(event(0, promptLines())) == old)
+        #expect(try list.known(event(3000, promptLines())) == old, "held back")
+        #expect(try list.known(event(3000, [start] + promptLines())) == nil, "it begins again")
+        #expect(try list.known(event(5000, promptLines())) == nil, "the Mac was restarted in between")
+        #expect(try EventList([old]).known(event(90_000, promptLines())) == nil)
+    }
+
     @Test func onlyALineWithTheIDAnswers() throws {
         let c = feed(promptLines() + [Self.reply(2, 2)])
         #expect(c.requests.first?.result == nil)
