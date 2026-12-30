@@ -103,7 +103,7 @@ The recorder stops when the program is moved or deleted, and starts again when i
 
 ## Cost
 
-Measured on one Apple silicon Mac with macOS 27.3.1. The first row is this version. The second is from the outside review, on an earlier build, with more going on. The rest was measured on earlier builds.
+Measured on one Apple silicon Mac with macOS 27.3.1. All rows are from builds before the last review; the part that joins log lines has changed since. The second row is from an outside review, with more going on.
 
 | | |
 |---|---|
