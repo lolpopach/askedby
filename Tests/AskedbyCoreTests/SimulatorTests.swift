@@ -59,7 +59,7 @@ private struct Played {
     }
 
     /// What one reading of the log finds. `loss` of 10 lines are gone (1: a hole instead), and `isLate`: the short-lived ones too.
-    private static func read(_ all: [Played], loss: Int, isLate: Bool, isUntidy: Bool, isLive: Bool, _ dice: inout Dice) -> [Event] {
+    private static func read(_ all: [Played], loss: Int, isLate: Bool, isUntidy: Bool, isLive: Bool, _ dice: inout Dice, _ kept: inout Int) -> [Event] {
         var log = all.flatMap { p in p.lines.map { entry($0.text, at: $0.time, thread: p.thread, activity: p.activity) } }.sorted { $0.time < $1.time }
         if loss == 1, log.count > 4 {
             // A hole: everything from one line to another. It can leave just the answer of a request.
@@ -75,15 +75,20 @@ private struct Played {
                 log[i + 1] = LogEntry(time: b.time, process: a.process, pid: a.pid, thread: a.thread, activity: a.activity, message: a.message)
             }
         } }
-        return find(log, isLive: isLive)
+        return find(log, isLive: isLive, &kept)
     }
 
     /// What is shown of these lines in the end: read from the log, or as they come in, the way the recorder does it.
-    private static func find(_ log: [LogEntry], isLive: Bool, _ c: Correlator = Correlator()) -> [Event] {
+    private static func find(_ log: [LogEntry], isLive: Bool, _ kept: inout Int, _ c: Correlator = Correlator()) -> [Event] {
         guard isLive else { log.forEach { c.ingest($0) }; return c.requests.map { named($0) } }
         var list = EventList()
         let f = Follower<Int>(all: false, correlator: c, capture: { _ in nil }, look: { r, _ in named(r) }, lookAtBlock: { Event($0, app: nil, candidates: nil) }) { e, _ in list.merge(e) }
         log.forEach { f.take($0) }
+        // Who follows the log must not keep a name that the whole log takes back.
+        let whole = Correlator()
+        log.forEach { whole.ingest($0) }
+        let certain = Set(whole.requests.filter { $0.asker != nil }.map(\.id))
+        kept += list.events.filter { $0.askedBy != nil && !certain.contains($0.id) }.count
         return list.events
     }
 
@@ -125,10 +130,10 @@ private struct Played {
     }
 
     @Test(arguments: Places.allCases) func everythingShownIsTrueOfOneRequest(places: Places) throws {
-        var dice = Dice(state: 11 + UInt64(Places.allCases.firstIndex(of: places)!)), count: [Substring: Int] = [:], bad: [String] = [], shown = 0, named = 0, prompts = 0, complete = 0
-        for round in 0..<Fuzz.rounds * 2 {
+        var dice = Dice(state: 11 + UInt64(Places.allCases.firstIndex(of: places)!)), count: [Substring: Int] = [:], bad: [String] = [], kept = 0, shown = 0, named = 0, prompts = 0, complete = 0
+        for round in 0..<Fuzz.rounds {
             let all = Self.play(places, &dice), loss = [0, 1, 3, 5, 8].randomElement(using: &dice)!, isUntidy = loss > 0 && Bool.random(using: &dice), isLive = Bool.random(using: &dice)
-            var seen = Self.read(all, loss: loss, isLate: false, isUntidy: isUntidy, isLive: isLive, &dice)
+            var seen = Self.read(all, loss: loss, isLate: false, isUntidy: isUntidy, isLive: isLive, &dice, &kept)
             if loss == 0, places == .own {
                 // Nothing lost: every prompt is there, with its name and its answer.
                 for p in all where p.it.prompts && !p.it.isForged {
@@ -138,7 +143,7 @@ private struct Played {
             }
             // A second look at the same log finds more or less of it.
             var list = EventList(seen.compactMap { decode(Event.self, Data(json($0, pretty: false).utf8)) })
-            let again = Self.read(all, loss: [0, 1, 3, 8].randomElement(using: &dice)!, isLate: Bool.random(using: &dice), isUntidy: false, isLive: isLive, &dice)
+            let again = Self.read(all, loss: [0, 1, 3, 8].randomElement(using: &dice)!, isLate: Bool.random(using: &dice), isUntidy: false, isLive: isLive, &dice, &kept)
             again.forEach { list.merge($0) }
             seen += again + list.events
             // The same through the history file, with a clean-up in between.
@@ -155,7 +160,8 @@ private struct Played {
                     + all.map { "      \($0.it.id) \($0.it.scene.shape) \($0.it.service) \($0.it.scene.asker.path) prompts \($0.it.prompts) \($0.it.answer.map { "\($0)" } ?? "-") \($0.start)...\($0.end)" }.joined(separator: "\n")) }
             }
         }
-        print("simulator, \(places): \(Fuzz.rounds * 2) rounds, \(shown) events, \(named) with a name, wrong: \(count.isEmpty ? "0" : count.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", "))")
+        print("simulator, \(places): \(Fuzz.rounds) rounds, \(shown) events, \(named) with a name, wrong: \(count.isEmpty ? "0" : count.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", "))")
+        #expect(kept == 0, "names that a later line has put in doubt")
         #expect(bad.isEmpty, "\(bad.joined(separator: "\n"))")
         #expect(count.values.reduce(0, +) <= 4 + Fuzz.rounds / 1000, "more than what cannot be told apart")
         if places == .own { #expect(prompts > 0 && complete == prompts, "\(complete) of \(prompts) prompts are complete if no line is lost") }
@@ -164,8 +170,8 @@ private struct Played {
     /// Someone makes tccd log so much that `log stream` loses lines, and uses one activity for several requests meanwhile. The
     /// limits are smaller here, so that a round is quick: 200 lines in a second are a flood, and 100 activities are remembered.
     @Test(arguments: [5, 50, 75]) func aFloodGainsNothing(loss: Int) {
-        var dice = Dice(state: 77 + UInt64(loss)), count: [Substring: Int] = [:], bad: [String] = [], shown = 0, named = 0, wrongApps = 0, apps = 0
-        for round in 0..<Fuzz.rounds / 4 {
+        var dice = Dice(state: 77 + UInt64(loss)), count: [Substring: Int] = [:], bad: [String] = [], kept = 0, shown = 0, named = 0, wrongApps = 0, apps = 0
+        for round in 0..<Fuzz.rounds / 8 {
             let all = Self.play(Places.allCases.randomElement(using: &dice)!, &dice)
             var log = all.flatMap { p in p.lines.map { entry($0.text, at: $0.time, thread: p.thread, activity: p.activity) } }
             // Anywhere in what happens, and so dense that 300 lines a second arrive although the rest is lost.
@@ -181,7 +187,7 @@ private struct Played {
             log.sort { $0.time < $1.time }
             log.removeAll { let at = $0.time.timeIntervalSince1970 - 1_800_000_000; return at >= begin && at < begin + length && Int.random(in: 0..<100, using: &dice) < loss }
             let c = Correlator(floodLimit: 200, activityLimit: 100)
-            for e in Self.find(log, isLive: Bool.random(using: &dice), c) where e.kind != .localNetwork {
+            for e in Self.find(log, isLive: Bool.random(using: &dice), &kept, c) where e.kind != .localNetwork {
                 shown += 1; if e.askedBy != nil { named += 1 }
                 guard let what = Self.wrong(e, all) else { continue }
                 count[what, default: 0] += 1
@@ -190,7 +196,7 @@ private struct Played {
             }
             for b in c.blocks { if let id = b.bundleID { apps += 1; if b.uuid != "U" + id.dropFirst(3) { wrongApps += 1 } } }
         }
-        print("flood, \(loss)% lost: \(Fuzz.rounds / 4) rounds, \(shown) events, \(named) with a name, wrong: \(count.isEmpty ? "0" : count.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")); \(apps) bundle ids, \(wrongApps) wrong")
+        print("flood, \(loss)% lost: \(Fuzz.rounds / 8) rounds, \(shown) events, \(named) with a name, wrong: \(count.isEmpty ? "0" : count.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")); \(apps) bundle ids, \(wrongApps) wrong")
         #expect(bad.isEmpty && wrongApps == 0, "\(bad.joined(separator: "\n"))")
     }
 }

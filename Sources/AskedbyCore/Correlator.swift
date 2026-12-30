@@ -107,7 +107,7 @@ public final class NetworkBlock {
 
 /// Turns log lines into requests. Feed it lines in the order in which they were logged.
 ///
-/// macOS 27.3.1 gives every request an activity of its own: 4,063 of 4,063 that were looked at, each on one thread and with one
+/// macOS 27.3.1 gives every request an activity of its own: 3,213 of 3,213 in half an hour, each on one thread and with one
 /// message id. So the activity is what holds lines together, and it may hold only one request:
 ///  1. Everything counts only as long as nothing there speaks of a second request: another id, another thread, another beginning,
 ///     an id that comes back, lines after the answer or in an order that one request does not have. After that all of it is in

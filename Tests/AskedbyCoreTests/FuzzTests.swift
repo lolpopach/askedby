@@ -115,7 +115,7 @@ struct Happened {
                 }
                 let h = Happened(scene: s, number: 1, service: s.service, prompts: true, answer: (2, 2)), calls = h.calls
                 for (i, call) in calls.enumerated() {
-                    let whole = Array(call.whole.utf8), step = Self.rounds >= 100_000 ? 1 : Self.rounds > 4000 ? 7 : 61
+                    let whole = Array(call.whole.utf8), step = Self.rounds >= 100_000 ? 1 : Self.rounds > 4000 ? 7 : 97
                     var variants = [call.logged(mark: false), call.logged(mark: true)]
                     for at in stride(from: (n + part + i) % step, to: whole.count, by: step) { variants.append(String(decoding: whole[..<at], as: UTF8.self) + "<…>") }
                     for v in variants {

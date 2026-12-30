@@ -24,7 +24,7 @@ import Testing
             let c = Correlator()
             func line(_ m: String, _ activity: UInt64, _ at: Double) { c.ingest(entry(m, at: at, activity: activity)) }
             line(ThirdReview.automation("30.1", tool: 21), 1, 0)
-            for n in 0..<25_000 { line("AUTHREQ_SUBJECT: msgID=5.\(n), subject=x,", UInt64(n + 10), 1 + Double(n) * step) }
+            for n in 0..<25_000 { line(Self.start("5.\(n)"), UInt64(n + 10), 1 + Double(n) * step) }
             for m in [ThirdReview.automation("30.2", tool: 20), ThirdReview.own, ThirdReview.handling(1), ThirdReview.chain("App", 10, "helper", 20, ThirdReview.finder), "Prompting for access to indirect object Finder by App", ThirdReview.reply(2, 2)] { line(m, 1, 60) }
             #expect(!c.requests.contains { $0.asker != nil || $0.result != nil })
             // One that was never there is not affected.
@@ -61,6 +61,29 @@ import Testing
         let c = feed([promptLines()[0]])
         for _ in 0..<2 { c.ingest(entry(ThirdReview.result("614.1", 2, 4), at: 100)) }
         #expect(c.requests.count == 1 && c.requests[0].result == nil)
+    }
+
+    // 3
+    @Test(arguments: signs.indices) func theRecorderTakesANameBack(n: Int) throws {
+        var template = Array((String(cString: realpath(NSTemporaryDirectory(), nil)) + "/askedby.XXXXXX").utf8CString)
+        let folder = String(cString: mkdtemp(&template)), h = try #require(try History(parent: folder, create: true))
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        _ = try h.lock()
+        var known = EventList(), updates = 0
+        let f = Follower<Int>(all: false, capture: { _ in nil }, look: { r, _ in named(r) }, lookAtBlock: { Event($0, app: nil, candidates: nil) }) { e, isUpdate in
+            if isUpdate { updates += 1 }
+            if let news = known.merge(e) { try? h.append(news) }
+        }
+        for m in [Self.start()] + promptLines() { f.take(entry(m)) }
+        let now = entry("").time
+        #expect(try h.events(now: now).map { $0.askedBy?.pid } == [20])
+        Self.signs[n].1.forEach { f.take($0) }
+        #expect(updates > 0)
+        for _ in 0..<2 {
+            let events = try h.events(now: now)
+            #expect(events.first?.attribution == .refused && events.allSatisfy { $0.askedBy == nil && $0.answer == nil }, "\(Self.signs[n].0)")
+            try h.tidy(dropOld: false, now: now)
+        }
     }
 
     /// The example from the review: the same id and activity, two threads.
