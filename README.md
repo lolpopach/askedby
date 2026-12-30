@@ -25,7 +25,7 @@ mkdir -p ~/.local/bin && install -m 755 .build/release/askedby ~/.local/bin/
 
 `scripts/test.sh` runs the tests.
 
-Prebuilt universal binary, into `~/.local/bin` without sudo. The script compares a SHA-256 from the same release: that finds a damaged download, not a forged one.
+Once version 0.1.0 is released (**this command and the Homebrew formula do not work before that**): a prebuilt universal binary, into `~/.local/bin` without sudo. The script compares a SHA-256 from the same release: that finds a damaged download, not a forged one.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/lolpopach/askedby/main/scripts/install.sh | bash
