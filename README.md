@@ -6,7 +6,7 @@ macOS tells you the first sentence. `askedby` tells you the second, and what All
 
 ![askedby explains a prompt from earlier: sync-contacts, started by an npm postinstall script, asked; macOS blames Demo Terminal](docs/demo.svg)
 
-*A real prompt on macOS 27.3.1, caused by an npm postinstall script inside a throwaway app made for this test. By then the system log had nothing left about it. Shown here by the current version.*
+*A real prompt on macOS 27.3.1, caused by an npm postinstall script inside a throwaway app made for this test. Shown 12 minutes later, from the recorder's history. The system log alone could no longer tell who had started `sync-contacts`, or its signature.*
 
 macOS puts the name of the responsible app in the prompt: your terminal, your editor, your agent app. The process that caused it can be five levels below, and Allow goes to the whole app, not to that process.
 
@@ -79,13 +79,13 @@ The recorder stops when the program is moved or deleted, and starts again when i
 
 ## Limits
 
-- **What happened before `askedby on` is mostly lost.** On the test Mac the log line that proves a prompt was gone after 5 seconds to 3 minutes, related lines after 5 to 11 minutes. Other Macs may keep them longer. `askedby` says which source it used and how far back it reached, and says "possible prompt" when the proof is missing.
+- **What happened before `askedby on` is mostly lost.** On the test Mac the log line that proves a prompt was gone after 5 seconds to 3 minutes, related lines often after 5 to 11 minutes, some stayed longer. Other Macs may keep them longer. `askedby` says which source it used and how far back it reached, and says "possible prompt" when the proof is missing.
 - **"Recording since" does not mean "nothing missed".** `log stream` can drop lines without saying so: in a test with 60,000 lines at once, 15,000 arrived and no loss was reported. The test line once a minute finds a stream that hangs, not a single lost line. A program that floods macOS with real requests can hide one; `askedby` counts what it had to skip itself and says so.
 - **The history describes the moment of the prompt.** The answer is missing if you gave it while the recorder was not running.
 - **No notification.** macOS offers notifications only to app bundles; for a plain command they would have to carry another program's name.
 - **Local Network prompts name only the app.** macOS logs neither the process that sent the traffic nor whether a prompt was shown. `askedby` says so, and lists the names of the programs that ran as part of the app at that moment. Programs started from Terminal or over SSH and programs of root are left out, because macOS lets those use the local network [without asking](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
 - **One prompt at a time.** While a prompt waits, for example behind a locked screen, macOS does not log a second process that asks for the same permission.
-- **Logged is not always visible.** macOS can hold a prompt back. `askedby` reports that when it is logged.
+- **Logged is not always visible.** macOS can hold a prompt back, for example until the screen is unlocked, and show it hours later, even if the program has exited by then. If the recorder saw the request, `askedby` adds the answer to it. If not, it says that the log does not name who asked.
 - **A process writes its own command line.** The path comes from the kernel and can be trusted, the arguments cannot. Masking secrets is best effort.
 - **Long paths are not explained.** macOS cuts a log line after about 1,000 bytes. If the paths and names of the processes involved do not fit, `askedby` names nobody.
 - **A signature says who, not whether it is safe.** For `node`, `python3` or `zsh` it covers the interpreter and says nothing about the script.
@@ -96,14 +96,20 @@ The recorder stops when the program is moved or deleted, and starts again when i
 
 ## Cost
 
-COSTTABLE
-| macOS' own `diagnosticd`, extra while a stream is open | about 0.02 to 0.05 s of CPU time per minute |
+Measured on one Apple silicon Mac with macOS 27.3.1. The first row is this version. The second is from the outside review, on the build before it, with more going on.
+
+| | |
+|---|---|
+| Recorder for 10 minutes, unlocked Mac with other programs building, no new prompt | 0.25 s of CPU time, 6 MB, 37 wakeups, plus 0.26 s and 3.5 MB for its `log stream` |
+| The same on a busier Mac | 1.5 s of CPU time, plus 1.6 s for its `log stream` |
+| macOS' own `diagnosticd` in the first run | 0.17 s of CPU time in total |
+| Start of the recorder, once | about 2 s of CPU time |
 | `askedby`, answered from the history | 0.07 s |
 | `askedby`, reading the last 5 minutes of the log | 1.0 to 1.8 s, almost all of it `/usr/bin/log` |
 | `askedby --last 1d`, reading the log | 22 s |
 | One recorded prompt | 1.5 to 3 kB |
 
-`askedby status --json` shows the first two on your Mac, `time askedby` the others.
+`askedby status --json` shows the recorder's cost on your Mac, `time askedby` the others.
 
 ## Compared with
 
