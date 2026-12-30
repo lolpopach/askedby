@@ -244,8 +244,9 @@ default:
             warn("`askedby on` records prompts from now on, so that they can still be explained later.")
         }
     }
-    if events.contains(where: { $0.kind == .prompt && $0.askedBy == nil }) {
+    if events.contains(where: { $0.kind == .prompt && $0.attribution == .refused }) {
         fail(4, "a prompt was logged, but askedby cannot say for certain who asked. Please send the output of `askedby report` with a bug report. It is anonymised.")
     }
+    if events.contains(where: { $0.kind == .prompt && $0.askedBy == nil }) { exit(4) }
     exit(events.isEmpty ? 1 : 0)
 }

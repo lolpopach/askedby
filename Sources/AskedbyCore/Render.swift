@@ -51,7 +51,7 @@ public struct Renderer {
         var rows: [(String, [String])] = []
         let blamed = e.blamed.map { printable($0.name) } ?? "the app"
 
-        rows.append(("asked by", e.askedBy.map(describe) ?? [printable(e.askedByNote ?? "not in the log")]))
+        rows.append(("asked by", e.askedBy.map(describe) ?? [printable(e.askedByNote ?? "not in the log" + (e.kind == .prompt ? ". macOS logs it when the process asks. A prompt that was held back can appear hours later." : ""))]))
         if let b = e.blamed { rows.append(("macOS blames", b.pid == e.askedBy?.pid ? ["the same process"] : describe(b))) }
         var chain: [String] = []
         for (depth, step) in e.ancestry.enumerated() {

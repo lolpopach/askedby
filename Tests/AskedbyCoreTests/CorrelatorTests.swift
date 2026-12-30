@@ -90,6 +90,24 @@ extension Request {
         #expect(r.proof?.target?.party.identifier == "com.apple.finder")
     }
 
+    /// Recorded on macOS 27.3.1: the screen was locked when the program asked. Six hours later someone unlocked it, saw the
+    /// dialog and clicked. By then the program had exited, but macOS kept the activity and the message id.
+    @Test func aPromptThatAppearsHoursLaterBelongsToTheOriginalRequest() throws {
+        let asked = try #require(try fixture("microphone-child").requests.first { $0.kind == .prompt })
+        let subject = "Sub:{org.example.ParentDemo}Resp:" + party("org.example.ParentDemo", 14531, "/Applications/ParentDemo.app/Contents/MacOS/launcher", responsible: true)
+        let c = Correlator(), tccdPid = try #require(Int32(asked.origin.prefix { $0 != "." }))
+        for (message, seconds) in [("AUTHREQ_PROMPTING: msgID=14533.1, service=kTCCServiceMicrophone, subject=\(subject),", 0.0),
+                                   ("Handling access request to kTCCServiceMicrophone, from \(subject), ReqResult(Auth Right: Unknown (None), promptType: 1,DB Action:None, UpdateVerifierData)", 0),
+                                   ("REPLY_MSG: msg={\n\tprompt_type=1 (0x1)\n\tauth_value=2 (0x2)\n\tresult=true\n\tauth_version=1 (0x1)\n\tauth_reason=2 (0x2)\n}", 1.8)] {
+            c.ingest(LogEntry(time: asked.time.addingTimeInterval(6 * 3600 + seconds), process: tccd, pid: tccdPid, thread: 9_008_963, activity: 26_013_012, message: message))
+        }
+        let late = try #require(c.requests.first)
+        #expect(late.id == asked.id && late.asker == nil && late.kind == .prompt)
+        #expect(Renderer(color: false, home: "").text(Event(late)).contains("can appear"))
+        let list = EventList([named(asked), named(late)])
+        #expect(list.events.count == 1 && list.events[0].askedBy?.pid == 14533 && list.events[0].answer?.text == "allowed, by the user")
+    }
+
     @Test func silentChecksAreNotPrompts() throws {
         let checks = try fixture("automation-and-checks").requests.filter { $0.kind == .check && $0.service != nil }
         #expect(checks.contains { $0.service == "kTCCServiceSystemPolicyAllFiles" && $0.result?.reason == 5 })
