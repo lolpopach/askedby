@@ -34,11 +34,9 @@ public final class Request {
     /// tccd held the dialog back. Seen when the screen was locked.
     public internal(set) var delayed = false
     /// `authValue` and `authReason` of the final answer. The line that is left of it in the end has no message id. Where macOS
-    /// showed something, such a line counts only if it is the answer of a person and no other request was open there.
-    public var result: (value: Int, reason: Int)? { !hasTiedResult && (hadCompany || prompted && lastAnswer?.reason != 2) ? nil : lastAnswer }
+    /// showed something, such a line counts only if it is the answer of a person.
+    public var result: (value: Int, reason: Int)? { prompted && !hasTiedResult && lastAnswer?.reason != 2 ? nil : lastAnswer }
     var lastAnswer: (value: Int, reason: Int)?
-    /// Two requests of the same thread and activity were unanswered at the same time.
-    var hadCompany = false
 
     /// false once a line says that this request never shows anything.
     public var canPrompt: Bool { preflight != true && !neverPrompts }
@@ -94,8 +92,8 @@ public final class Correlator {
 
     private var byContext: [String: Request] = [:]
     private var byMessageID: [String: Request] = [:]
-    /// Where the next answer belongs to a request of which only the result line is left.
-    private var foreignAnswers: Set<String> = []
+    /// Where a request began before the answer line of another one came. There, only an answer with a message id says whose it is.
+    private var shared: Set<String> = []
     private var blockByThread: [UInt64: NetworkBlock] = [:]
     private var blockByProcess: [String: NetworkBlock] = [:]
     private var serial = 0
@@ -174,11 +172,7 @@ public final class Correlator {
         if m.hasPrefix("AUTHREQ_RESULT: ") {
             // The result can come long after the other lines expired; alone it says nothing.
             // Its REPLY_MSG comes next, and must not go to another request.
-            guard let id = messageID(m), let r = byMessageID[key(e, id)] else {
-                if foreignAnswers.count > 1000 { foreignAnswers = [] }
-                foreignAnswers.insert(context(e))
-                return nil
-            }
+            guard let id = messageID(m), let r = byMessageID[key(e, id)] else { share(e); return nil }
             work(on: r, e)
             guard let line = WholeLine(m), let value = line.number(", authValue="), let reason = line.number(", authReason=") else { return nil }
             if r.hasTiedResult { return r }
@@ -188,8 +182,8 @@ public final class Correlator {
         if m.hasPrefix("REPLY_MSG: ") {
             // One tab: the answer itself, not an entry in a list of stored answers.
             guard let line = WholeLine(m), let value = line.number("\n\tauth_value="), let reason = line.number("\n\tauth_reason="),
-                  foreignAnswers.remove(context(e)) == nil, let r = byContext.removeValue(forKey: context(e)) else { return nil } // the request is finished, what follows is another
-            return r.result == nil ? answered(r, value, reason, e) : r
+                  let r = byContext.removeValue(forKey: context(e)) else { return nil } // the request is finished, what follows is another
+            return r.lastAnswer != nil || shared.contains(context(e)) ? r : answered(r, value, reason, e)
         }
         if let text = after("Handling access request to ", m) {
             let r = current(e), name = serviceName(text)
@@ -278,7 +272,12 @@ public final class Correlator {
     /// The next lines without an id belong to this one. Without an activity nothing ties two lines together.
     private func work(on r: Request, _ e: LogEntry) {
         guard e.activity != 0 else { return }
-        if let old = byContext.updateValue(r, forKey: context(e)), old !== r, old.result == nil { old.hadCompany = true; r.hadCompany = true }
+        if let old = byContext.updateValue(r, forKey: context(e)), old !== r { share(e) } // the answer line of `old` can still come
+    }
+
+    private func share(_ e: LogEntry) {
+        if shared.count > 10_000 { shared = [] }
+        shared.insert(context(e))
     }
 
     /// Lines without an id go to the request that the same thread is working on, in the same activity, until it is answered.

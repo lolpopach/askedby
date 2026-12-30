@@ -31,4 +31,4 @@ Only macOS 27.3.1 has been tested. If a prompt is missing or unreadable, the out
 
 `AskedbyCore` holds the parser, the wording and the history file. Only `History.swift` in it touches files, in a folder it is given. `askedby` holds everything else that touches the machine: processes, `log`, launchd. `scripts/check-live.sh <program>` checks a build against the real log of your Mac, without showing a prompt. There are no dependencies, and there should be none.
 
-Two rules matter more than features. Never name a process unless the log lines of that request prove it: names can only be made in `Attribution.swift`, and `ASKEDBY_FUZZ=40000 scripts/test.sh --filter "Fuzz|Hostile"` tries to break that for about 4 minutes. Never print text from another program without `printable`.
+Two rules matter more than features. Never name a process unless the log lines of that request prove it: names can only be made in `Attribution.swift`, and `ASKEDBY_FUZZ=40000 scripts/test.sh --filter "Fuzz|Hostile"` tries to break that for about 4 minutes (`100000`: every byte, about 10 minutes). Never print text from another program without `printable`.

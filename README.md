@@ -64,7 +64,7 @@ Also: `askedby --last 1d` looks further back, `--all` includes the silent checks
 
 **It names a process only when log lines with the id of that request name it or give its pid.** Paths and code signing identifiers are free text, so a program can put a fake process into its own path, and macOS cuts long lines, mostly without a mark. If a line may be cut, contains something twice or disagrees with another line, `askedby` says "cannot tell", and nothing that comes later changes that. While the process is alive, its path is compared with the kernel's, and the signature is that of the running program, not of the file at its path. If it has exited, the output says so.
 
-Two reviews before the first release each found ways to make it name the wrong process. Both kinds are fixed, and both are now part of a test that feeds it forged names, cut lines and mixed-up requests: about 1.9 million cases in the long run, no wrong name. That is evidence, not a proof. If you find a third way, please [report it](SECURITY.md).
+Two reviews before the first release each found ways to make it name the wrong process. Both kinds are fixed, and both are now part of a test. Its long run feeds in 10.4 million log lines cut at every byte, 400,000 requests with forged names and 500,000 rounds of mixed-up requests: no wrong name. That is evidence, not a proof. If you find a third way, please [report it](SECURITY.md).
 
 It needs no sudo and no permission of its own. It changes no permission, answers no prompt and has no network code.
 
