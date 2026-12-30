@@ -98,7 +98,7 @@ struct Happened {
 
     /// Every type of line, cut at many places with a mark (at every byte with ASKEDBY_FUZZ=100000), and as long as macOS makes it, without one. Alone and among the others.
     @Test func noCutMakesAName() {
-        var tried = 0, bad: [String] = [], count = 0
+        var lineCount = 0, tried = 0, bad: [String] = [], count = 0
         for shape in Scene.Shape.allCases { for (n, forged) in Self.forgeries.enumerated() { for part in 0..<4 {
             // Long enough for macOS to cut it, wherever the forgery ends.
             for padding in [0, 300, 700, 1000] {
@@ -116,8 +116,9 @@ struct Happened {
                     var variants = [call.logged(mark: false), call.logged(mark: true)]
                     for at in stride(from: (n + part + i) % step, to: whole.count, by: step) { variants.append(String(decoding: whole[..<at], as: UTF8.self) + "<…>") }
                     for v in variants {
+                        lineCount += 1
                         let others = calls.enumerated().map { $0 == i ? v : $1.logged(mark: false) }
-                        for lines in [[v], [others[0], v], [v, others.last!], v == variants[0] ? others : []] {
+                        for lines in [[v], [others[0], v], [v, others.last!], others] {
                             tried += 1
                             if let what = Self.wrong(feed(lines), [h]) { count += 1; if bad.count < 5 { bad.append("\(shape), part \(part), line \(i): \(what)") } }
                         }
@@ -125,7 +126,7 @@ struct Happened {
                 }
             }
         } } }
-        print("cuts: \(tried) tried, \(count) wrong")
+        print("cuts: \(lineCount) lines, each alone and among others: \(tried) cases, \(count) wrong")
         #expect(bad.isEmpty, "\(bad.joined(separator: "\n"))")
     }
 
