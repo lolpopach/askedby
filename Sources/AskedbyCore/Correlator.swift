@@ -225,8 +225,8 @@ public final class Correlator {
         let r = read(e)
         // The name of a prompt that was there before the flood stays. An answer that comes in it or after it does not count.
         if let r {
-            if isFlood, !wasCertain { r.flood() }
-            if r.missedLines, !wasAnswered { r.result = nil }
+            if isFlood, !(wasCertain && r === known) { r.flood() }
+            if r.missedLines, !(wasAnswered && r === known) { r.result = nil }
         }
         return r
     }

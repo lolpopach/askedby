@@ -158,6 +158,14 @@ import Testing
         #expect(flood.blocks[0].bundleID == nil)
     }
 
+    /// A line in the flood that puts an older prompt in doubt does not take over that this one was certain.
+    @Test func aNewPromptInTheFloodIsNotAsCertainAsTheOldOne() {
+        let c = feed([Self.start()] + promptLines())
+        for n in 0..<8000 { c.ingest(entry("AttributionChain: x", at: 10 + Double(n) / 8000, activity: UInt64(n + 100))) }
+        c.ingest(entry("AUTHREQ_PROMPTING: msgID=614.2, service=kTCCServiceCamera, subject=x,", at: 11))
+        #expect(c.requests.map { Event($0).kind } == [.prompt, .maybe] && c.requests.allSatisfy { $0.asker == nil })
+    }
+
     /// The person clicks after the flood. The request began in it, so its lines can be those of two.
     @Test func anAnswerAfterTheFloodDoesNotCountEither() {
         let c = Correlator()
