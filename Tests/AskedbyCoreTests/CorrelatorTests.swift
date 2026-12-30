@@ -99,7 +99,7 @@ extension Request {
         for (message, seconds) in [("AUTHREQ_PROMPTING: msgID=14533.1, service=kTCCServiceMicrophone, subject=\(subject),", 0.0),
                                    ("Handling access request to kTCCServiceMicrophone, from \(subject), ReqResult(Auth Right: Unknown (None), promptType: 1,DB Action:None, UpdateVerifierData)", 0),
                                    ("REPLY_MSG: msg={\n\tprompt_type=1 (0x1)\n\tauth_value=2 (0x2)\n\tresult=true\n\tauth_version=1 (0x1)\n\tauth_reason=2 (0x2)\n}", 1.8)] {
-            c.ingest(LogEntry(time: asked.time.addingTimeInterval(6 * 3600 + seconds), process: tccd, pid: tccdPid, thread: 9_008_963, activity: 26_013_012, message: message))
+            c.ingest(LogEntry(time: asked.time.addingTimeInterval(6 * 3600 + seconds), process: tccd, pid: tccdPid, thread: 9_008_963, activity: 26_013_585, message: message))
         }
         let late = try #require(c.requests.first)
         #expect(late.id == asked.id && late.asker == nil && late.kind == .prompt)
