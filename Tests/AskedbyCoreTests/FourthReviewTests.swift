@@ -157,4 +157,13 @@ import Testing
         #expect(flood.requests.map { Event($0).kind } == [.prompt, .maybe] && flood.requests.allSatisfy { $0.result == nil })
         #expect(flood.blocks[0].bundleID == nil)
     }
+
+    /// The person clicks after the flood. The request began in it, so its lines can be those of two.
+    @Test func anAnswerAfterTheFloodDoesNotCountEither() {
+        let c = Correlator()
+        for n in 0..<8000 { c.ingest(entry("AttributionChain: x", at: Double(n) / 8000, activity: UInt64(n + 100))) }
+        for m in [Self.start()] + promptLines() { c.ingest(entry(m, at: 1)) }
+        for m in [ThirdReview.result("614.1", 2, 2), ThirdReview.reply(2, 2)] { c.ingest(entry(m, at: 21)) }
+        #expect(c.requests.map { Event($0).kind } == [.maybe] && c.requests.allSatisfy { Event($0).answer == nil && $0.asker == nil })
+    }
 }

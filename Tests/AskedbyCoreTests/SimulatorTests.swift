@@ -175,7 +175,7 @@ private struct Played {
             let all = Self.play(Places.allCases.randomElement(using: &dice)!, &dice)
             var log = all.flatMap { p in p.lines.map { entry($0.text, at: $0.time, thread: p.thread, activity: p.activity) } }
             // Anywhere in what happens, and so dense that 300 lines a second arrive although the rest is lost.
-            let begin = log.randomElement(using: &dice)!.time.timeIntervalSince1970 - 1_800_000_000 - Double.random(in: 0..<1, using: &dice), length = Double.random(in: 1..<3, using: &dice), step = 0.0033 * Double(100 - loss) / 100
+            let length = Double.random(in: 1..<3, using: &dice), begin = log.randomElement(using: &dice)!.time.timeIntervalSince1970 - 1_800_000_000 - Double.random(in: 0..<length, using: &dice), step = 0.0033 * Double(100 - loss) / 100
             for n in 0..<Int(length / step) {
                 let at = begin + Double(n) * step
                 if n % 8 == 0 {
@@ -189,7 +189,8 @@ private struct Played {
             let c = Correlator(floodLimit: 200, activityLimit: 100)
             for e in Self.find(log, isLive: Bool.random(using: &dice), &kept, c) where e.kind != .localNetwork {
                 shown += 1; if e.askedBy != nil { named += 1 }
-                guard let what = Self.wrong(e, all) else { continue }
+                let at = e.time.timeIntervalSince1970 - 1_800_000_000, isIn = at > begin + 0.9 && at < begin + length
+                guard let what = Self.wrong(e, all) ?? (isIn && (e.kind == .prompt || e.askedBy != nil || e.answer != nil) ? "certain in a flood" : nil) else { continue }
                 count[what, default: 0] += 1
                 if bad.count < 6 { bad.append("round \(round), \(loss) of 100 lost from \(begin) for \(length), wrong \(what): \(e.id) \(e.kind) \(e.service) by \(e.askedBy?.path ?? "-") \(e.answer?.text ?? "-") at \(e.time.timeIntervalSince1970 - 1_800_000_000)\n"
                     + all.map { "      \($0.it.id) \($0.it.scene.shape) \($0.it.service) \($0.it.scene.asker.path) prompts \($0.it.prompts) \($0.it.answer.map { "\($0)" } ?? "-") thread \($0.thread) \($0.start)...\($0.end)" }.joined(separator: "\n")) }

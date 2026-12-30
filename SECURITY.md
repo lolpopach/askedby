@@ -4,7 +4,7 @@ Please report problems privately through "Report a vulnerability" on the Securit
 
 What counts as a vulnerability here:
 
-- A program can make `askedby` name another process than the one that asked, or show a prompt or an answer that was another request's (apart from the two cases under "Automation answers" and "An answer line" in the README's Limits), by its path, its identifier, its timing or the number of its requests. Naming nobody is not a vulnerability.
+- A program can make `askedby` name another process than the one that asked, or show a prompt or an answer that was another request's (apart from the three cases that the README's Limits describe: two Automation requests at once, an answer line alone, and a Local Network bundle id), by its path, its identifier, its timing or the number of its requests. Naming nobody is not a vulnerability.
 - Text from another program reaches the terminal as control characters.
 - An argument other than the script or a known subcommand reaches the history or JSON without `--full-arguments`.
 - A secret of a common form is shown on the screen. Masking is best effort, but known forms should be covered.

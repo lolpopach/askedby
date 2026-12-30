@@ -82,6 +82,7 @@ extension Request {
 
     fileprivate func flood() {
         isInFlood = true
+        missedLines = true
         evidence.refuse("so much was logged at once that lines may be missing.")
         result = nil
     }
@@ -542,8 +543,8 @@ public final class Correlator {
             return block
         }
         if let id = after("Found bundle ID: ", e.message) {
-            // It follows at once: the longest that was seen is 0.8 ms. macOS 27.3.1 gives these lines no activity.
-            guard let block = blockBySender.removeValue(forKey: sender), abs(e.time.timeIntervalSince(block.last)) < 0.1 else { return nil }
+            // It follows at once: the longest of 659 was 0.8 ms. macOS 27.3.1 gives these lines no activity, so time is all there is.
+            guard let block = blockBySender.removeValue(forKey: sender), abs(e.time.timeIntervalSince(block.last)) < 0.005 else { return nil }
             if isFlood { block.isInFlood = true } else if !block.isInFlood { block.bundleID = id }
             return block
         }
