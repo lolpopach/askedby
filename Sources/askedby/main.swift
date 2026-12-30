@@ -207,7 +207,10 @@ default:
         output("Names, paths and numbers are replaced. Please read it before you share it.\nNothing was sent.\n\n")
         // The lines that matter most, then the latest of the rest.
         let odd = correlator.requests.flatMap(\.unreadable).map(redact)
-        let lines = (odd.isEmpty ? [] : ["Lines askedby could not trust:"] + odd.suffix(20) + [""]) + ["Latest lines:"] + raw.suffix(40) + network.suffix(5)
+        var lines = odd.isEmpty ? [] : ["Lines askedby could not trust:"] + odd.suffix(20) + [""]
+        lines += ["Latest lines:"]
+        lines += raw.suffix(40)
+        lines += network.suffix(5)
         lines.forEach { output($0 + "\n") }
         exit(raw.isEmpty && network.isEmpty ? 1 : 0)
     }

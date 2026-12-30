@@ -9,7 +9,14 @@ extension History {
 }
 
 /// The home folder without links, because the history refuses paths that contain any.
-let home: String = realpath(NSHomeDirectory(), nil).map { defer { free($0) }; return String(cString: $0) } ?? NSHomeDirectory()
+let home = withoutLinks(NSHomeDirectory())
+
+/// The path itself if it cannot be followed.
+func withoutLinks(_ path: String) -> String {
+    guard let real = realpath(path, nil) else { return path }
+    defer { free(real) }
+    return String(cString: real)
+}
 
 /// What `askedby on` lets launchd run. Exit status 0 means "do not start me again", anything else means "try again".
 enum Recorder {

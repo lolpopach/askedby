@@ -40,9 +40,10 @@ func promptLines(app: String = "/Applications/Term.app/Contents/MacOS/Term", chi
 
 /// A whole prompt in the order in which macOS logs it, as far as it matters.
 func wholePrompt(app: String = "/Applications/Term.app/Contents/MacOS/Term", child: String = "/usr/local/bin/tool", id: String = "614.1", more: String = "") -> [String] {
-    let lines = promptLines(app: app, child: child, id: id), service = "kTCCServiceSystemPolicyDocumentsFolder"
-    return [ThirdReview.request(id, service, tool: 20, more)] + lines.dropLast()
-        + ["Handling access request to \(service), from Sub:{org.example.term}Resp:\(party("org.example.term", 10, app, responsible: true)), ReqResult(Auth Right: Unknown (None), promptType: 1,DB Action:None, UpdateVerifierData)", lines.last!]
+    var lines = promptLines(app: app, child: child, id: id)
+    let last = lines.removeLast(), service = "kTCCServiceSystemPolicyDocumentsFolder"
+    return [ThirdReview.request(id, service, tool: 20, more)] + lines
+        + ["Handling access request to \(service), from Sub:{org.example.term}Resp:\(party("org.example.term", 10, app, responsible: true)), ReqResult(Auth Right: Unknown (None), promptType: 1,DB Action:None, UpdateVerifierData)", last]
 }
 
 extension Request {

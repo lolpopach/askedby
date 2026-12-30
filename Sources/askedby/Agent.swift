@@ -61,7 +61,7 @@ enum Agent {
         if info.st_uid != 0 && info.st_uid != getuid() { return "\(program) belongs to another user, who could replace it." }
         if info.st_mode & 0o022 != 0 { return "other users can change \(program). Try chmod go-w." }
         // Who can change a folder can put another file there. Administrators can do that anywhere anyway.
-        for start in Set([program, realpath(program, nil).map { defer { free($0) }; return String(cString: $0) } ?? program]) {
+        for start in Set([program, withoutLinks(program)]) {
             var folder = (start as NSString).deletingLastPathComponent
             while !folder.isEmpty {
                 guard stat(folder, &info) == 0 else { return "\(folder) cannot be read." }
