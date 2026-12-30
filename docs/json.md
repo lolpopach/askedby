@@ -27,11 +27,11 @@ An event:
 | `kind` | `prompt`: macOS logged a prompt. `maybe`: no stored answer, but the proof is gone from the log. `check`: answered silently (only with `--all`). `local-network`: traffic was blocked, a prompt may have been shown |
 | `time` | when the process asked |
 | `service`, `serviceName` | `kTCCServiceSystemPolicyDocumentsFolder`, `Documents folder` |
-| `attribution` | `proven`: the log lines of this request name the processes. `missing`: they are not in the log. `refused`: they cannot be trusted, and no process is named, now or later |
+| `attribution` | `proven`: log lines with the id of this request name the processes or give the pid of the one that asked. `missing`: they are not in the log. `refused`: they cannot be trusted, and no process is named, now or later |
 | `askedBy` | the process that asked. Only with `proven`; else `askedByNote` says why it is missing |
 | `blamed` | the app macOS holds responsible and names in the prompt |
 | `grantee` | the bundle id or path that the answer is stored under |
-| `target`, `targetIdentifier` | Automation only: the app that would be controlled |
+| `target`, `targetIdentifier`, `targetPath` | Automation only: the app that would be controlled |
 | `ancestry` | `pid`, `name`, `path`, `command` of each process, outermost first, ending with the one that asked. Empty if it had exited |
 | `ancestryNote` | why the ancestry is missing or incomplete |
 | `candidates` | `local-network` only: `pid`, `name` and `path` of processes that ran as part of the app when `askedby` looked. Not evidence |
@@ -42,7 +42,7 @@ An event:
 | `count` | `local-network` only: number of blocks in the log. Missing in the history and with `watch` |
 | `unreadable` | up to 3 log lines that could not be trusted |
 
-`askedBy` and `blamed` have `name`, `pid`, `path`, `identifier`, `running` (the same process is still alive), `confirmed` (the kernel gave the same path for this process; `false`: it had exited before `askedby` could look, so the path comes from the log alone) and `signature` (text; about the running program, or about the file at `path` if it had exited).
+`askedBy` and `blamed` have `name`, `pid`, `path`, `identifier`, `running` (the same process is still alive), `confirmed` (the kernel gave the same path for this process; `false`: it had exited before `askedby` could look, so the path comes from the log alone) and `signature` (text; about the running program, or about the file at `path` if it had exited). `name` is what the app calls itself, so show `path` with it.
 
 `command` is what the process reports about itself: the program, the script and known subcommands, everything else as `…`. With `--full-arguments` all arguments, with likely secrets replaced by `***`.
 

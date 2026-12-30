@@ -15,8 +15,10 @@ What counts as a vulnerability here:
 
 ## What it does not protect against
 
-- **Programs that already run as you.** They can read and change the history, stop the recorder, or replace the `askedby` program if it lies in a folder you can write to, and launchd then starts the replacement at the next login. They could do the same without `askedby`, by adding a LaunchAgent of their own, so the recorder gives them nothing new. It should not make it easier either: `askedby on` refuses a program file that belongs to someone else or that other users can change, and a LaunchAgents folder that is a link. For more, install to a folder that only root can write to.
+- **Programs that already run as you.** They can read and change the history, stop the recorder, or replace the `askedby` program if it lies in a folder you can write to, and launchd then starts the replacement at the next login. They could do the same without `askedby`, by adding a LaunchAgent of their own, so the recorder gives them nothing new. It should not make it easier either: `askedby on` refuses a program file that belongs to someone else or that other users can change, a folder on the way to it that other users can change, and a LaunchAgents folder that is a link. For more, install to a folder that only root can write to.
 - **Lost log lines.** macOS can drop lines without saying so, for example when a program floods it with requests. See the limits in the README.
 - **A forged release.** The checksum that `install.sh` compares comes from the same place as the download. Build from source if that matters to you.
+
+Two reviews before the first release found wrong names: through forged roles and marked cuts, then through cuts without a mark and through lines of two requests in one thread. The tests in `HostileTests.swift`, `FuzzTests.swift` and `SecondReviewTests.swift` cover them.
 
 It explains prompts; it does not detect malware.
