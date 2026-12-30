@@ -60,6 +60,18 @@ enum Agent {
         guard stat(program, &info) == 0 else { return "\(program) cannot be read." }
         if info.st_uid != 0 && info.st_uid != getuid() { return "\(program) belongs to another user, who could replace it." }
         if info.st_mode & 0o022 != 0 { return "other users can change \(program). Try chmod go-w." }
+        // Who can change a folder can put another file there. Administrators can do that anywhere anyway.
+        for start in Set([program, realpath(program, nil).map { defer { free($0) }; return String(cString: $0) } ?? program]) {
+            var folder = (start as NSString).deletingLastPathComponent
+            while !folder.isEmpty {
+                guard stat(folder, &info) == 0 else { return "\(folder) cannot be read." }
+                if info.st_uid != 0 && info.st_uid != getuid() { return "\(folder) belongs to another user, who could replace the program in it." }
+                let isAdminGroup = info.st_gid == 0 || info.st_gid == 80, isSticky = info.st_mode & S_ISVTX != 0
+                if !isSticky, info.st_mode & 0o002 != 0 || (info.st_mode & 0o020 != 0 && !isAdminGroup) { return "other users can change \(folder), and with it the program. Try chmod go-w." }
+                if folder == "/" { break }
+                folder = (folder as NSString).deletingLastPathComponent
+            }
+        }
         return nil
     }
 

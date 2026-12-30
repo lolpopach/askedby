@@ -22,7 +22,7 @@ public final class History {
     public static let maxBytes = 2_000_000, maxAge: TimeInterval = 30 * 86400
     /// Blocked local traffic is frequent and must not push out the prompts.
     static let maxBlocks = 200
-    static let maxLine = 64_000
+    static let maxLine = 64_000, maxForeign = 64_000_000
     static let file = "history.ndjson", temporary = "history.tmp", lockFile = "recorder.lock", stateFile = "recorder.json"
 
     private let folder: Int32, path: String
@@ -119,8 +119,10 @@ public final class History {
     /// In the order of the file, each event once. A line that is not JSON, such as one cut off by a power failure, is left out.
     private func items() throws -> (items: [Item], lines: Int) {
         var list = EventList(), order: [(id: Int?, raw: Data)] = [], lines = 0, count: [Int] = []
-        for line in try read(Self.file, limit: maxBytes + Self.maxLine)?.split(separator: 0x0A) ?? [] {
+        // The recorder never writes more than `maxBytes`. The rest of the limit is for a file that something else has added to.
+        for line in try read(Self.file, limit: maxBytes + Self.maxForeign)?.split(separator: 0x0A) ?? [] {
             lines += 1
+            if line.count > Self.maxLine { continue }
             let raw = Data(line)
             if let e = decode(Event.self, raw) {
                 guard e.obeysTheRule else { continue }
@@ -179,6 +181,7 @@ public final class History {
                 if e.kind == .localNetwork { blocks += 1; if blocks > Self.maxBlocks { continue } }
                 line = raw ?? Data(json(e.trimmed(to: Self.maxLine), pretty: false).utf8)
             }
+            if line.count > Self.maxLine { continue } // one huge line must not push out all others
             total += line.count + 1
             if total > limit { break }
             lines.append(line)

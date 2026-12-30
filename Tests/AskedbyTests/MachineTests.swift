@@ -38,7 +38,7 @@ private func start(_ path: String, _ arguments: [String]) throws -> Process {
         #expect(sleep.arguments == ["/bin/sleep", "20", "3"], "argv only, nothing from the environment")
         #expect(sleep.step(full: false).command == ["sleep", "…"])
         #expect(sleep.step(full: true).command == ["/bin/sleep", "20", "3"])
-        #expect(Captured(line[line.count - 2]).step(full: false).command == ["sh", "…"])
+        #expect(Captured(line[line.count - 2]).step(full: false).command == ["bash", "…"], "what the kernel says /bin/sh is")
     }
 
     @Test func theKernelConfirmsOrContradictsTheLog() throws {
@@ -52,6 +52,97 @@ private func start(_ path: String, _ arguments: [String]) throws -> Process {
         p.terminate(); p.waitUntilExit()
         #expect(check("/bin/sleep") == "cannot check")
         #expect(Proc.same("/tmp/a", "/private/tmp/a") && Proc.same("/System/Volumes/Data/x", "/x") && !Proc.same("/private/a", "/ab"))
+    }
+}
+
+/// A program that waits. With "first" as its argument it starts its own file again after a second, with "second".
+private func compile(in folder: String) throws -> String {
+    try """
+    #include <stdlib.h>
+    #include <string.h>
+    #include <unistd.h>
+    int main(int c, char **v) { char *path = getenv("SELF"), *a[] = {path, "second", 0}; if (path && c > 1 && !strcmp(v[1], "first")) { sleep(1); execv(path, a); } sleep(20); }
+    """.write(toFile: folder + "/x.c", atomically: true, encoding: .utf8)
+    let compiler = try start("/usr/bin/clang", ["-w", "-o", folder + "/built", folder + "/x.c"])
+    compiler.waitUntilExit()
+    return folder + "/built"
+}
+
+private func spawn(_ path: String, _ argv: [String], _ environment: [String]) throws -> Int32 {
+    var pid: Int32 = 0
+    let a = argv.map { strdup($0) } + [nil], e = environment.map { strdup($0) } + [nil]
+    defer { (a + e).forEach { free($0) } }
+    try #require(posix_spawn(&pid, path, nil, nil, a, e) == 0)
+    usleep(100_000)
+    return pid
+}
+
+@Suite struct SecondReviewOnThisMac {
+    /// The path is followed by zeros, and an empty argv[0] is one more. The number of zeros depends on the length of the path.
+    @Test func anEmptyFirstArgumentDoesNotLetTheEnvironmentIn() throws {
+        let folder = temporaryFolder(), built = try compile(in: folder)
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        for n in 1...9 {
+            let path = folder + "/" + String(repeating: "t", count: n)
+            try FileManager.default.copyItem(atPath: built, toPath: path)
+            for argv in [[""], ["", ""], ["", "a", "", "b"], ["x"], ["x", "", "y"], []] {
+                let pid = try spawn(path, argv, ["SECRET=hunter2", "TOKEN=hunter2"])
+                defer { kill(pid, SIGKILL); waitpid(pid, nil, 0) }
+                let seen = Proc(pid)?.arguments
+                // macOS puts an empty argv[0] where there was none.
+                #expect(seen == argv || (argv.isEmpty && seen == [""]), "\(argv) became \(seen ?? ["nil"]), path of \(path.utf8.count) bytes")
+            }
+        }
+    }
+
+    @Test func theSameFileStartedAgainIsAnotherProgram() throws {
+        let folder = temporaryFolder(), built = try compile(in: folder), path = folder + "/tool"
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        try FileManager.default.copyItem(atPath: built, toPath: path)
+        let pid = try spawn(path, ["tool", "first"], ["SELF=" + path])
+        defer { kill(pid, SIGKILL); waitpid(pid, nil, 0) }
+        let before = try #require(Proc(pid)), captured = Captured(before)
+        #expect(captured.arguments == ["tool", "first"] && before.isUnchanged && Signatures().of(before).hasPrefix("ad hoc"))
+        for _ in 0..<50 where before.isUnchanged { usleep(100_000) }
+        let after = try #require(Proc(pid))
+        #expect(after.path == before.path && after.start == before.start && after.arguments == [path, "second"])
+        #expect(after.version != before.version && !before.isUnchanged)
+        #expect(Signatures().of(before) == "signature unknown: the process has ended or started another program since")
+        #expect(Captured(before).arguments == nil, "not the arguments of the second program")
+    }
+
+    @Test func aFolderThatBecameALinkDoesNotLendASignature() throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        symlink("/bin", folder + "/mydir")
+        #expect(Signatures().of(exited: folder + "/mydir/ls") == "signature unknown: the path leads through a link now")
+        #expect(Signatures().of(exited: "/bin/ls") == "signed by Apple")
+    }
+
+    @Test func anAppCannotHideItsName() throws {
+        let folder = temporaryFolder(), app = folder + "/Real.app/Contents"
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        for (name, shown) in [("\u{200B} ", "Real"), ("", "Real"), ("Other", "Other")] {
+            let app = app.replacingOccurrences(of: "Real", with: "Real" + String(repeating: "l", count: name.count)) // Bundle keeps what it has read once
+            try FileManager.default.createDirectory(atPath: app + "/MacOS", withIntermediateDirectories: true)
+            #expect((["CFBundleDisplayName": name] as NSDictionary).write(toFile: app + "/Info.plist", atomically: true))
+            #expect(displayName(app + "/MacOS/x").hasPrefix(shown), "\(name.debugDescription)")
+        }
+    }
+
+    @Test func aProgramInAFolderThatOthersCanChangeIsRefused() throws {
+        let folder = temporaryFolder(), inner = folder + "/bin"
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        try FileManager.default.createDirectory(atPath: inner, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: inner + "/x", contents: Data())
+        #expect(Agent.objection(to: inner + "/x") == nil)
+        for f in [inner, folder] {
+            chmod(f, 0o777)
+            #expect(Agent.objection(to: inner + "/x")?.contains("can change \(f)") == true)
+            chmod(f, 0o755)
+        }
+        symlink(inner + "/x", folder + "/link"); chmod(inner, 0o777)
+        #expect(Agent.objection(to: folder + "/link") != nil, "behind a link too")
     }
 }
 
@@ -86,7 +177,7 @@ private func start(_ path: String, _ arguments: [String]) throws -> Process {
         try Data("#!/bin/sh\n".utf8).write(to: URL(fileURLWithPath: file))
         #expect(s.of(exited: file).hasPrefix("not signed"))
         unlink(file); symlink("/bin/ls", file)
-        #expect(s.of(exited: file).contains("something else"))
+        #expect(s.of(exited: file).contains("through a link"))
         unlink(file)
         #expect(s.of(exited: file).contains("no longer there"))
     }

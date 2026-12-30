@@ -9,6 +9,8 @@ struct Proc {
     let start: Date
     let path: String?
     let name: String
+    /// Changes when a pid is used again and when a process starts another program, also the same file again.
+    let version: Int32?
 
     init?(_ pid: Int32) {
         var info = kinfo_proc()
@@ -19,8 +21,15 @@ struct Proc {
         parent = info.kp_eproc.e_ppid
         let t = info.kp_proc.p_starttime
         start = Date(timeIntervalSince1970: Double(t.tv_sec) + Double(t.tv_usec) / 1e6)
-        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        path = proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : nil
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN)), found: String?, before: Int32?, after = Self.version(of: pid), tries = 0
+        // Path and version have to be those of one program.
+        repeat {
+            before = after; tries += 1
+            found = proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : nil
+            after = Self.version(of: pid)
+        } while before != after && tries < 5
+        path = before == after ? found : nil
+        version = after
         let short = withUnsafeBytes(of: info.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         name = path.map { ($0 as NSString).lastPathComponent } ?? short
     }
@@ -57,14 +66,20 @@ struct Proc {
         guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return nil }
         var buffer = [UInt8](repeating: 0, count: size)
         guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > 4 else { return nil }
-        let argc = buffer.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }
-        var i = 4
-        while i < size, buffer[i] != 0 { i += 1 } // executable path
-        while i < size, buffer[i] == 0 { i += 1 }
+        return Self.arguments(in: buffer[..<size])
+    }
+
+    /// `argc`, the path of the program, zeros, `argv`, the environment. The environment is full of secrets, so this has to stop
+    /// exactly at argc, and an empty argv[0] must not pass for one of the zeros. The kernel fills up to 8 bytes, counted from an
+    /// "executable_path=" (16 bytes) that it leaves out here.
+    static func arguments(in buffer: ArraySlice<UInt8>) -> [String]? {
+        let argc = buffer.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }, first = buffer.startIndex + 4
+        guard let end = buffer[first...].firstIndex(of: 0) else { return nil }
+        var i = first + (end - first + 8) / 8 * 8
+        guard argc >= 0, i <= buffer.endIndex, buffer[end..<i].allSatisfy({ $0 == 0 }) else { return nil }
         var args: [String] = []
-        // The environment follows argv and is full of secrets, so stop exactly at argc.
-        while args.count < argc, i < size {
-            let end = buffer[i..<size].firstIndex(of: 0) ?? size
+        while args.count < argc {
+            guard let end = buffer[i...].firstIndex(of: 0) else { return nil }
             args.append(String(decoding: buffer[i..<end], as: UTF8.self))
             i = end + 1
         }
@@ -79,16 +94,18 @@ struct Proc {
     }
 
     /// From `struct proc_uniqidentifierinfo`, flavor PROC_PIDUNIQIDENTIFIERINFO.
-    private var unique: [UInt8]? {
+    private static func unique(_ pid: Int32) -> [UInt8]? {
         var buffer = [UInt8](repeating: 0, count: 56)
         return proc_pidinfo(pid, 17, 0, &buffer, Int32(buffer.count)) == 56 ? buffer : nil
     }
 
     /// LC_UUID of the main executable.
-    var uuid: String? { unique?.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)).uuidString } }
+    var uuid: String? { Self.unique(pid)?.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)).uuidString } }
 
-    /// Changes when a pid is used again and when a process starts another program.
-    var version: Int32? { unique?.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 32, as: Int32.self) } }
+    private static func version(of pid: Int32) -> Int32? { unique(pid)?.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 32, as: Int32.self) } }
+
+    /// Still the same program as when this was read.
+    var isUnchanged: Bool { version != nil && Self.version(of: pid) == version }
 
     var user: uid_t? {
         var info = proc_bsdshortinfo()
@@ -112,8 +129,9 @@ func displayName(_ path: String) -> String {
     let parts = path.components(separatedBy: "/Contents/")
     if parts.count > 1, parts[0].hasSuffix(".app") {
         let info = Bundle(path: parts[0])?.infoDictionary
-        return info?["CFBundleDisplayName"] as? String ?? info?["CFBundleName"] as? String
-            ?? ((parts[0] as NSString).lastPathComponent as NSString).deletingPathExtension
+        // The app chooses this name, so everything that shows it shows the path too. A name that cannot be seen is none.
+        let names = ["CFBundleDisplayName", "CFBundleName"].compactMap { info?[$0] as? String }
+        return names.first { $0.contains { $0.isLetter || $0.isNumber } } ?? ((parts[0] as NSString).lastPathComponent as NSString).deletingPathExtension
     }
     return (path as NSString).lastPathComponent
 }
@@ -122,7 +140,12 @@ func displayName(_ path: String) -> String {
 struct Captured {
     let proc: Proc
     let arguments: [String]?
-    init(_ proc: Proc) { self.proc = proc; arguments = proc.arguments }
+    init(_ proc: Proc) {
+        self.proc = proc
+        // It may have started another program since `proc` was read.
+        let now = proc.arguments
+        arguments = proc.isUnchanged ? now : nil
+    }
 
     /// `full`: every argument, with likely secrets masked. Otherwise only the program, script and subcommands.
     func step(full: Bool) -> Event.Step {

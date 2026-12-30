@@ -71,9 +71,9 @@ public struct Renderer {
         } else {
             rows.append(("if allowed", ["askedby has no description of \(printable(e.service))."]))
         }
-        rows.append(("undo", e.settings.map { ["System Settings > Privacy & Security > \($0)"] + (knowsSettings ? [] : ["This is the name on macOS 27. It may be named differently on your macOS."]) }
+        rows.append(("undo", e.settings.map { ["System Settings > Privacy & Security > \(printable($0))"] + (knowsSettings ? [] : ["This is the name on macOS 27. It may be named differently on your macOS."]) }
             ?? ["askedby does not know the settings page for this permission."]))
-        if let a = e.answer { rows.append(("answer", [a.text])) }
+        if let a = e.answer { rows.append(("answer", [printable(a.text)])) }
         else if e.kind == .prompt { rows.append(("answer", [waiting ? "none logged so far" : "not recorded"])) }
         switch e.kind {
         case .maybe: rows.append(("note", ["macOS had no stored answer, so it may have prompted. The log line that would prove it is missing: macOS may drop those within minutes."]))
@@ -85,7 +85,7 @@ public struct Renderer {
 
         let title = [Event.Kind.prompt: "", .maybe: " (possible prompt)", .check: " (silent check)", .localNetwork: " (blocked)"][e.kind]!
         var out = bold("\(now.map { ago(e.time, $0) } ?? clock(e.time))  \(printable(e.serviceName))\(title)") + "\n"
-        if let t = e.target { out += "          to control \(printable(t))\(lookAlikes(in: t).map { " [careful: \($0)]" } ?? "")\n" }
+        if let t = e.target { out += "          to control \(printable(t))\(lookAlikes(in: t).map { " [careful: \($0)]" } ?? "")\(e.targetPath.map { ", " + short($0) } ?? "")\n" }
         out += "\n"
         for (label, lines) in rows { out += table(label, lines) }
         return out
@@ -117,8 +117,8 @@ public struct Renderer {
     public func updateLine(_ e: Event) -> String {
         let when = "\(clock(e.answer?.time ?? e.time))  \(printable(e.serviceName))"
         if e.attribution == .refused { return wrap("\(when): \(bold("disregard the names above.")) \(printable(e.askedByNote ?? ""))", to: 80).joined(separator: "\n") + "\n" }
-        let news = e.answer?.text ?? "held back by macOS, for example because the screen is locked"
-        return wrap("\(when), asked by \(printable(e.askedBy?.name ?? "unknown")): \(bold(news))", to: 80).joined(separator: "\n") + "\n"
+        let news = e.answer.map { printable($0.text) } ?? "held back by macOS, for example because the screen is locked"
+        return wrap("\(when), asked by \(printable(e.askedBy?.name ?? "unknown"))\(e.askedBy?.path.map { " (\(short($0)))" } ?? ""): \(bold(news))", to: 80).joined(separator: "\n") + "\n"
     }
 }
 

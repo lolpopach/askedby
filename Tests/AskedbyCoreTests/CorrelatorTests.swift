@@ -193,7 +193,7 @@ extension Request {
         let c = Correlator()
         let a = promptLines(child: "/bin/a", id: "614.1"), b = promptLines(child: "/bin/b", id: "614.2")
         for (x, y) in zip(a, b) { c.ingest(entry(x, thread: 1, activity: 1)); c.ingest(entry(y, thread: 2, activity: 2)) }
-        c.ingest(entry("AUTHREQ_RESULT: msgID=614.2, authValue=2, authReason=2, authVersion=1, desired_auth=0, error=(null),", at: 3000, thread: 9, activity: 9))
+        c.ingest(entry("AUTHREQ_RESULT: msgID=614.2, authValue=2, authReason=2, authVersion=1, desired_auth=0, error=(null),", at: 3000, thread: 9, activity: 2))
         #expect(c.requests.map { $0.asker?.path } == ["/bin/a", "/bin/b"])
         #expect(c.requests.map { $0.result?.value } == [nil, 2])
     }
@@ -213,7 +213,7 @@ extension Request {
     /// Someone clicks Allow and runs askedby minutes later: the AUTHREQ lines are gone, the others are not.
     @Test(arguments: [(2, 2, 30.0, Request.Kind.prompt), (0, 2, 30, .prompt), (0, 13, 30, .maybe), (1, 0, 0.01, .check), (0, 5, 0.01, .check)])
     func answeredPromptsAreFoundAfterTheProofExpired(value: Int, reason: Int, delay: Double, kind: Request.Kind) {
-        let c = feed(["REQUEST_MSG: msgID=614.1, msg={\n\tservice=\"kTCCServiceSystemPolicyDocumentsFolder\"\n\tfunction=\"TCCAccessRequest\"\n}",
+        let c = feed(["REQUEST_MSG: msgID=614.1, msg={\n\tservice=\"kTCCServiceSystemPolicyDocumentsFolder\"\n\tfunction=\"TCCAccessRequest\"\n\tX={\n\t\tTCCD_MSG_CREDENTIAL_AUTHENTICATOR_AUDIT_TOKEN_KEY={pid:20, auid:501, euid:501}\n\t}\n}",
                       "AttributionChain: responsible=\(party("t", 10, "/bin/t", responsible: true)), accessing=\(party("tool", 20, "/bin/tool")), requesting=\(sandboxd),",
                       "Handling access request to kTCCServiceSystemPolicyDocumentsFolder, from Sub:{t}Resp:\(party("t", 10, "/bin/t", responsible: true)), ReqResult(Auth Right: Unknown (None), promptType: 1)"])
         c.ingest(entry("REPLY_MSG: msg={\n\tprompt_type=1 (0x1)\n\tauth_value=\(value) (0x0)\n\tauth_version=1 (0x1)\n\tauth_reason=\(reason) (0x0)\n}", at: delay))

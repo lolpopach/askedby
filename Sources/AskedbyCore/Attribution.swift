@@ -4,10 +4,12 @@ import Foundation
 //
 // Paths and code signing identifiers are free text. A program can put a complete fake role into its own path, and
 // macOS cuts long lines. So:
-//  1. A line counts only if it is complete and every structural word appears exactly as often as its reading needs.
-//     tccd's own words are always there, so a fake one is always one too many (see `parseChain`).
-//  2. The pids have to agree with the ids that macOS logs separately for the same message.
-//  3. The first doubt is final. `Evidence` keeps it, and nothing that comes later can lift it.
+//  1. Only a line that macOS did not cut is read at all. `WholeLine` is that check, and nothing here takes a plain String.
+//  2. Every structural word has to appear exactly as often as its reading needs. tccd's own words are always there, so a
+//     fake one is always one too many (see `parseChain`).
+//  3. A name needs a line with the id of this message: the line with the names itself, or the request that gives the pid of
+//     the asker. That two lines come from the same thread at the same time proves nothing, because lines get lost.
+//  4. The first doubt is final. `Evidence` keeps it, and nothing that comes later can lift it.
 // `Proven` can only be made in this file, and `Event` takes names only as `Proven`.
 
 /// A process as tccd describes it: `TCCDProcess: identifier=…, pid=…, auid=…, euid=…, binary_path=…`.
@@ -57,10 +59,34 @@ enum Parsed<T: Equatable & Sendable>: Equatable, Sendable {
 
 let cutOff = "macOS cut the log line short.", twoReadings = "a log line can be read in more than one way.", newFormat = "askedby does not know this log format."
 
-/// macOS writes `<…>` where it cuts one argument of a log call, after 1,015 bytes. The length is a second net for one
-/// argument, in case other versions leave out the mark.
-func isCut(argument text: String) -> Bool { text.utf8.count > 1015 || hasCutMark(text) }
-func hasCutMark(_ line: String) -> Bool { line.contains("<…>") }
+/// Text from a log line that macOS did not cut, or a part of it.
+///
+/// Measured on macOS 27.3.1 with tccd's own format strings: the arguments of one log call share about 1,020 bytes, and the rest
+/// is dropped. Sometimes `<…>` or `<decode: missing data>` marks the place, often nothing does, and Apple's words after it are
+/// still there. The shortest line that had lost something was 1,033 bytes long. So a long line counts as cut, marked or not.
+struct WholeLine {
+    static let limit = 1000
+    let bytes: Bytes
+    var text: String { string(bytes) }
+
+    init?(_ line: String) {
+        let all = Array(line.utf8)[...]
+        guard all.count < Self.limit, find("<…>", in: all).isEmpty, find("<decode:", in: all).isEmpty else { return nil }
+        bytes = all
+    }
+    private init(part: Bytes) { bytes = part }
+
+    func after(_ prefix: String) -> WholeLine? { bytes.starts(with: prefix.utf8) ? WholeLine(part: bytes.dropFirst(prefix.utf8.count)) : nil }
+    func before(_ suffix: String) -> WholeLine? { bytes.suffix(suffix.utf8.count).elementsEqual(suffix.utf8) ? WholeLine(part: bytes.dropLast(suffix.utf8.count)) : nil }
+    /// The two sides of `word`, if it is there exactly once.
+    func split(_ word: String) -> (WholeLine, WholeLine)? {
+        let at = find(word, in: bytes)
+        return at.count == 1 ? (WholeLine(part: bytes[..<at[0]]), WholeLine(part: bytes[(at[0] + word.utf8.count)...])) : nil
+    }
+    func contains(_ word: String) -> Bool { !find(word, in: bytes).isEmpty }
+    /// The number after `key`, if the key is there exactly once.
+    func number(_ key: String) -> Int? { split(key).flatMap { Int(string($0.1.bytes.prefix { (48...57).contains($0) })) } }
+}
 
 // MARK: Bytes. String search follows Unicode rules, where a combining character can hide the "=" before it.
 
@@ -102,9 +128,8 @@ private func parseParty(_ body: Bytes, twoPaths: Bool) -> Party? {
 /// All three roles are already the most there can be. With two real roles a program would have to add `accessing`, in the
 /// identifier or path of the app before it. The path is written twice. In the identifier, the app's `responsible_path`
 /// would end up inside the fake role, where it is not allowed.
-func parseChain(_ text: String) -> Parsed<Chain> {
-    if isCut(argument: text) { return .refused(cutOff) }
-    var body = Array(text.utf8)[...]
+func parseChain(_ line: WholeLine) -> Parsed<Chain> {
+    var body = line.bytes
     while body.last == 0x20 { body.removeLast() }
     guard body.suffix(2).elementsEqual("},".utf8) else { return .refused(newFormat) }
     body.removeLast(2)
@@ -135,18 +160,20 @@ func parseChain(_ text: String) -> Parsed<Chain> {
 /// `Sub:{…}Resp:{TCCDProcess: …}`: the identity that would get the permission, and the process it stands for.
 struct Subject: Equatable, Sendable { let grantee: String; let blamed: Party }
 
-func parseSubject(_ text: String) -> Parsed<Subject> {
-    if isCut(argument: text) { return .refused(cutOff) }
-    let bytes = Array(text.utf8)[...], middle = "}Resp:{TCCDProcess: "
+func parseSubject(_ line: WholeLine) -> Parsed<Subject> {
+    let bytes = line.bytes, middle = "}Resp:{TCCDProcess: "
     let at = find(middle, in: bytes)
     guard bytes.starts(with: "Sub:{".utf8), bytes.last == 0x7D, !at.isEmpty else { return .refused(newFormat) }
     guard at.count == 1, find("TCCDProcess", in: bytes).count == 1 else { return .refused(twoReadings) }
     let body = bytes[(at[0] + middle.utf8.count)..<(bytes.endIndex - 1)]
     guard let p = parseParty(body, twoPaths: !find(", responsible_path=", in: body).isEmpty) else { return .refused(twoReadings) }
-    return .ok(Subject(grantee: string(bytes[5..<at[0]]), blamed: p))
+    return .ok(Subject(grantee: string(bytes[(bytes.startIndex + 5)..<at[0]]), blamed: p))
 }
 
 /// What macOS logged about one message. Grows line by line; a doubt never goes away.
+///
+/// `tied`: the line has the id of the message. Lines without one come from the same thread and activity, but may belong to
+/// another message if lines were lost. They can raise a doubt, and never prove anything alone.
 struct Evidence {
     private(set) var doubt: String?
     /// Lines that raised a doubt, for the reader.
@@ -155,36 +182,42 @@ struct Evidence {
     private(set) var grantee: String?
     /// Automation: another app is the object, and tccd also logs that app's own chain.
     private(set) var isIndirect = false
-    private var chains: [Chain] = []
-    private var blamed: Party?
+    private var chains: [(chain: Chain, tied: Bool)] = []
+    private var subject: Subject?, hasTiedSubject = false, hasTiedService = false
     /// The pid in front of the message id: the process that asked tccd.
     private var client: Int32?
-    private var accessor: Int32?, object: Int32?
+    /// From `REQUEST_MSG`: the process that touched the protected thing, and the app that would be controlled.
+    private var request: (accessor: Int32?, object: Int32?)?
+
+    private static let contradiction = "log lines contradict each other."
 
     mutating func doubt(_ why: String, _ line: String) {
         doubt = doubt ?? why
         if lines.count < 3, !lines.contains(line) { lines.append(line) }
     }
 
-    mutating func message(id: String, _ line: String) {
-        guard let pid = id.split(separator: ".").first.flatMap({ Int32($0) }) else { return }
-        if let client, client != pid { doubt("log lines contradict each other.", line) }
-        client = pid
+    /// The only way to a line that can be read. A line that macOS cut leaves a doubt instead.
+    mutating func whole(_ line: String) -> WholeLine? {
+        if let w = WholeLine(line) { return w }
+        doubt(cutOff, line)
+        return nil
     }
 
-    mutating func service(_ name: String?, _ line: String) {
+    mutating func message(id: String) { client = id.split(separator: ".").first.flatMap { Int32($0) } }
+
+    mutating func service(_ name: String?, tied: Bool, _ line: String) {
         guard let name else { return }
-        if let service, service != name { doubt("log lines contradict each other.", line) }
+        if let service, service != name { doubt(Self.contradiction, line) }
         service = service ?? name
+        if tied { hasTiedService = true }
         if name == "kTCCServiceAppleEvents" { isIndirect = true }
     }
 
     mutating func indirect() { isIndirect = true }
 
-    /// `REQUEST_MSG`, a list of `key=value` lines. Text in it can hold line breaks, so a key that appears twice is no key.
-    mutating func request(_ line: String) {
-        if hasCutMark(line) { return doubt(cutOff, line) }
-        let text = Array(line.utf8)[...]
+    /// `REQUEST_MSG`, a list of `key=value` lines. Text in it can hold line breaks and quotes, so a key that appears twice is no key.
+    mutating func request(_ whole: WholeLine, _ line: String) {
+        let text = whole.bytes
         func pid(_ key: String) -> Int32? {
             let at = find("\t" + key + "=", in: text)
             guard let start = at.first else { return nil }
@@ -197,48 +230,52 @@ struct Evidence {
             return n
         }
         let named = [pid("target_token"), pid("TCCD_MSG_CREDENTIAL_AUTHENTICATOR_AUDIT_TOKEN_KEY")].compactMap { $0 }
-        if Set(named).count > 1 { doubt("log lines contradict each other.", line) }
-        accessor = named.first
-        object = pid("indirect_object_token")
-        if object != nil { isIndirect = true }
+        if Set(named).count > 1 { doubt(Self.contradiction, line) }
+        let new = (accessor: named.first, object: pid("indirect_object_token"))
+        if let request, request != new { doubt(Self.contradiction, line) }
+        request = request ?? new
+        if new.object != nil { isIndirect = true }
         let services = find("\n\tservice=\"", in: text)
         if services.count > 1 { doubt(twoReadings, line) }
-        if let s = services.first { service(serviceName(string(text[(s + 11)...].prefix { $0 != 0x22 })), line) }
+        if let s = services.first { service(serviceName(string(text[(s + 11)...].prefix { $0 != 0x22 })), tied: true, line) }
     }
 
-    mutating func chain(_ text: String, _ line: String) {
+    mutating func chain(_ text: WholeLine, tied: Bool, _ line: String) {
         switch parseChain(text) {
         case .refused(let why): doubt(why, line)
         case .ok(let new):
-            if chains.contains(new) { return }
+            if let i = chains.firstIndex(where: { $0.chain == new }) { chains[i].tied = chains[i].tied || tied; return }
             if chains.count == 8 { return doubt("too many log lines.", line) }
-            chains.append(new)
+            chains.append((new, tied))
         }
     }
 
-    mutating func subject(_ text: String, _ line: String) {
+    mutating func subject(_ text: WholeLine, tied: Bool, _ line: String) {
         switch parseSubject(text) {
         case .refused(let why): doubt(why, line)
-        case .ok(let s):
-            if let blamed, blamed != s.blamed { doubt("log lines contradict each other.", line) }
-            if let grantee, grantee != s.grantee { doubt("log lines contradict each other.", line) }
-            blamed = s.blamed; grantee = s.grantee
+        case .ok(let new):
+            if let subject, subject != new { doubt(Self.contradiction, line) }
+            subject = new; grantee = new.grantee
+            if tied { hasTiedSubject = true }
         }
     }
 
     var verdict: Verdict {
         if let doubt { return .refused(doubt) }
         var chains = chains
+        let accessor = request?.accessor, object = request?.object
         // The app that would be controlled describes itself first. It is not the one that asks, unless the ids say so.
-        if isIndirect, let object, accessor != object { chains.removeAll { $0.asker.pid == object && $0.requesting.pid == object } }
-        let missing = Verdict.missing(blamed: blamed.map(Proven.init))
-        guard let c = chains.last else { return missing }
-        guard chains.count == 1 else { return .refused("log lines contradict each other.") }
-        // Without the message id nothing ties the names to this message, and without the permission it could be the app that would be controlled.
-        guard let client, service != nil else { return missing }
-        if isIndirect, accessor == nil || object == nil { return missing }
-        guard c.requesting.pid == client, accessor == nil || c.asker.pid == accessor, object == nil || c.requesting.pid == object,
-              blamed == nil || blamed == c.blamed else { return .refused("log lines contradict each other.") }
+        if isIndirect, let object, accessor != object { chains.removeAll { $0.chain.asker.pid == object && $0.chain.requesting.pid == object } }
+        // One line is all there is, so its two mentions of the app have to agree. An app whose bundle id is not its signing identifier stays unnamed.
+        let app = subject.flatMap { hasTiedSubject && ($0.grantee == $0.blamed.identifier || $0.grantee == $0.blamed.path) ? Proven($0.blamed) : nil }
+        guard let (c, isTied) = chains.last else { return .missing(blamed: app) }
+        guard chains.count == 1 else { return .refused(Self.contradiction) }
+        if let subject, subject.blamed != c.blamed { return .refused(Self.contradiction) }
+        guard let client, hasTiedService else { return .missing(blamed: app) }
+        if isIndirect, accessor == nil || object == nil { return .missing(blamed: app) }
+        guard c.requesting.pid == client, accessor == nil || c.asker.pid == accessor, object == nil || c.requesting.pid == object else { return .refused(Self.contradiction) }
+        // Without its own id the chain needs the pid from the request. `client` is that pid if a process asked for itself.
+        guard isTied || accessor != nil || (request != nil && c.accessing == nil) else { return .missing(blamed: app) }
         return .proven(Proof(asker: Proven(c.asker), blamed: Proven(c.blamed), target: isIndirect ? Proven(c.requesting) : nil))
     }
 }

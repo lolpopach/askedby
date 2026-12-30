@@ -18,8 +18,10 @@ struct Inspector {
     /// `captured` is what `capture` returned earlier, when the process may have still been alive.
     func event(_ r: Request, captured: [Captured]? = nil) -> Event {
         var e = Event(r), conflict: String?
+        // First, so that signature and command line are those of one program.
+        let captured = captured ?? Self.capture(r)
         func look(_ p: Party) -> Event.Process {
-            let known = captured?.last.flatMap { $0.proc.pid == p.pid ? $0.proc : nil }
+            let known = captured?.first { $0.proc.pid == p.pid && $0.proc.path.map { Proc.same($0, p.path) } ?? false }?.proc
             var live: Proc?
             switch Proc.check(r.time, pid: p.pid, path: p.path) {
             case .same(let proc): live = proc
@@ -28,7 +30,7 @@ struct Inspector {
             case .differs(let now): if known == nil { conflict = "the log names \(p.path) for pid \(p.pid), but that process runs \(now)." }
             }
             return Event.Process(name: displayName(p.path), pid: p.pid, path: p.path, identifier: p.identifier, running: live != nil,
-                                 confirmed: live != nil || known != nil, signature: live.map(signatures.of) ?? signatures.of(exited: p.path))
+                                 confirmed: live != nil || known != nil, signature: live.map { signatures.of(known ?? $0) } ?? signatures.of(exited: p.path))
         }
         switch r.verdict {
         case .refused: return e
@@ -41,7 +43,7 @@ struct Inspector {
                 if party == proof.asker.party, proof.asker != proof.blamed { p.name = (party.path as NSString).lastPathComponent }
                 return p
             }
-            if let line = captured ?? Self.capture(r), !line.isEmpty {
+            if let line = captured, !line.isEmpty {
                 let blamed = proof.blamed.party
                 e.trace(line.map { $0.step(full: fullArguments) }, note: line.contains { $0.proc.pid == blamed.pid } ? nil
                     : "\(line[0].proc.name)'s parent is launchd or has exited, so its link to \(displayName(blamed.path)) cannot be shown.")

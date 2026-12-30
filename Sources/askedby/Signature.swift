@@ -34,6 +34,7 @@ final class Signatures {
             if let guest { status = SecCodeCheckValidity(guest, [], nil) }
             // Measured: replaced, or replaced by a link, and deleted (100000 + ENOENT).
             if status == errSecCSStaticCodeChanged || status == 100_002 { return "signature unknown: the file was replaced or deleted after this process started" }
+            if status == errSecCSNoSuchCode || status == 100_003 { return "signature unknown: the process has ended or started another program since" }
             if status == errSecCSUnsigned { return "not signed" }
             guard status == errSecSuccess, let guest else { return "signature not valid (error \(status))" }
             var code: SecStaticCode?
@@ -46,6 +47,8 @@ final class Signatures {
     func of(exited path: String) -> String {
         var info = stat()
         guard lstat(path, &info) == 0 else { return "signature unknown: the file is no longer there" }
+        // The kernel logs paths without links. If there is one now, someone put it there later.
+        guard hasNoLinks(path) else { return "signature unknown: the path leads through a link now" }
         guard info.st_mode & S_IFMT == S_IFREG else { return "signature unknown: there is something else at this path now" }
         let key = "\(path) \(info.st_dev) \(info.st_ino) \(info.st_size) \(info.st_mtimespec.tv_sec) \(info.st_mtimespec.tv_nsec) \(info.st_ctimespec.tv_sec) \(info.st_ctimespec.tv_nsec)"
         return remember(key) {
@@ -55,12 +58,20 @@ final class Signatures {
             let status = SecStaticCodeCheckValidity(code, flags, nil)
             let text = status == errSecCSUnsigned ? "not signed" : status != errSecSuccess ? "signature not valid (error \(status))"
                 : describe(code) { SecStaticCodeCheckValidity(code, flags, $0) == errSecSuccess }
+            guard hasNoLinks(path) else { return "signature unknown: the path leads through a link now" }
             return text + (isSealed(path) ? "" : ". This is the file that is there now, which may have changed since")
         }
     }
 
-    /// On the system volume nothing can change without an update of macOS.
+    private func hasNoLinks(_ path: String) -> Bool {
+        guard let real = realpath(path, nil) else { return false }
+        defer { free(real) }
+        return Proc.same(String(cString: real), path)
+    }
+
+    /// On the system volume nothing can change without an update of macOS. These folders are there, wherever links lead.
     private func isSealed(_ path: String) -> Bool {
+        guard ["/System/", "/usr/", "/bin/", "/sbin/"].contains(where: path.hasPrefix) else { return false }
         var fs = statfs()
         guard statfs(path, &fs) == 0, fs.f_flags & UInt32(MNT_RDONLY) != 0 else { return false }
         return withUnsafeBytes(of: fs.f_mntonname) { $0.prefix { $0 != 0 }.elementsEqual("/".utf8) }

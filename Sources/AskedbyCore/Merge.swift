@@ -13,8 +13,8 @@ public struct EventList {
 
     func position(of id: String) -> Int? { index[id] }
 
-    /// `<tccd's pid>.<activity>/<message id, or - if it was lost>`
-    private func parts(_ id: String) -> (activity: Substring, hasNoID: Bool) { (id.prefix { $0 != "/" }.drop { $0 != "." }, id.hasSuffix("/-")) }
+    /// `<tccd's pid>.<activity>/<message id, or - if it was lost>`. Another tccd's activity is another one.
+    private func parts(_ id: String) -> (activity: Substring, hasNoID: Bool) { (id.prefix { $0 != "/" }, id.hasSuffix("/-")) }
 
     /// Returns the merged event when it says something new.
     @discardableResult

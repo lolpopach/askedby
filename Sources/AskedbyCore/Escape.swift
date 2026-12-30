@@ -42,7 +42,7 @@ public func lookAlikes(in name: String) -> String? {
     return nil
 }
 
-private let secretWord = "(?:token|secret|passw(?:or)?d|passphrase|pwd|api[-_]?key|access[-_]?key|private[-_]?key|auth(?!or)|bearer|credential|cookie|session[-_]?id|(?<![a-z])(?:pass|pw|key)(?![a-z]))"
+private let secretWord = "(?:token|secret|passw(?:or)?d|passphrase|pwd|api[-_]?key|access[-_]?key|private[-_]?key|auth(?!or)|bearer|credential|cookie|session[-_]?id|(?:pass|key)(?![a-z])|(?<![a-z])pw(?![a-z]))"
 
 private func regex(_ pattern: String) -> NSRegularExpression {
     try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
@@ -54,9 +54,13 @@ private let secretPatterns = [
     // A private key, up to the end
     regex("(-----BEGIN[A-Z ]*)[\\s\\S]+"),
     // Authorization: Digest username="x", response="y" / Cookie: x. Everything after it, because the forms are endless.
-    regex("((?:authorization|cookie|x-[\\w-]*(?:key|token))\\s*:\\s*)[\\s\\S]+"),
-    // {"password":"x"}
-    regex("(\"[\\w.-]*\(secretWord)[\\w.-]*\"\\s*:\\s*)(?:\"(?:[^\"\\\\]|\\\\.)*\"?|[^\\s,}]+)"),
+    regex("((?:authorization|cookie|x-[\\w-]*(?:key|token|auth))\\s*:\\s*)[\\s\\S]+"),
+    // {"password":"x"}, {'password':'x'}, {\"password\":\"x\"}, ["--password","x"]
+    regex("([\"'][\\w.-]*\(secretWord)[\\w.-]*\\\\*[\"']\\s*[:,]\\s*)(?:\"(?:[^\"\\\\]|\\\\.)*\"?|'(?:[^'\\\\]|\\\\.)*'?|\\\\+\"[^\"]*\"?|[^\\s,}\\]]+)"),
+    regex("(\\b(?:bearer|basic)\\s+)[^\\s'\"]{6,}"),
+    // The short options below, in the command of sh -c
+    regex("(\\b(?:sshpass|docker|podman|mysql|mysqldump|mysqladmin|mariadb|7za?|7zz)\\s(?:[^|;&]*?\\s)?-p)\\s*[^\\s'\"]+"),
+    regex("(\\bredis-cli\\s(?:[^|;&]*?\\s)?-a|\\bcurl\\s(?:[^|;&]*?\\s)?-[uUb]|\\bldapsearch\\s(?:[^|;&]*?\\s)?-w|\\b(?:un)?zip\\s(?:[^|;&]*?\\s)?-P|\\bopenssl\\s(?:[^|;&]*?\\s)?-(?:pass(?:in|out)?|[kK]))\\s*[^\\s'\"]+"),
     // --token=x, TOKEN=x, password: x, ?token=x&
     // The look-behind lets a match start only at the start of a word. Without it a long word takes seconds.
     regex("((?<![\\w.-])[\\w.-]*\(secretWord)[\\w.-]*\\s*[=:]\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s&'\"]+)"),
@@ -72,6 +76,8 @@ private let secretPatterns = [
     regex("()(?<![\\w/+.=-])(?=[\\w+=-]*\\d)(?=[\\w+=-]*[a-z])[\\w+=-]{32,}"),
     // The same with slashes, as in AWS secret keys: exactly 40 characters, not starting like a path
     regex("()(?<![\\w/+.=~-])(?=[\\w+/]*\\d)(?=[\\w+/]*[a-z])[\\w+][\\w+/]{39}(?![\\w+/.=-])"),
+    // Base64 of any length with both + or = and a slash, which a path hardly has
+    regex("()(?<![\\w/+.=~-])(?=[\\w+/]*[+=])(?=[\\w+/]*/)(?=[\\w+/]*\\d)[\\w+][\\w+/]{23,}={0,2}"),
 ]
 
 /// Whole scripts are passed as arguments, and matching patterns against them is slow. Cuts at a space,
@@ -84,7 +90,8 @@ private func cut(_ arg: String, to limit: Int = 1000) -> String {
 
 /// Programs whose short options carry a password.
 private let shortSecrets: [String: [String]] = ["sshpass": ["-p"], "docker": ["-p"], "podman": ["-p"], "redis-cli": ["-a"], "curl": ["-u", "--user", "--proxy-user", "-U", "-b"],
-                                                "wget": ["--password"], "mysql": ["-p"], "mysqldump": ["-p"], "mysqladmin": ["-p"], "mariadb": ["-p"], "ldapsearch": ["-w"], "smbclient": ["-U"]]
+                                                "wget": ["--password"], "mysql": ["-p"], "mysqldump": ["-p"], "mysqladmin": ["-p"], "mariadb": ["-p"], "ldapsearch": ["-w"], "smbclient": ["-U"],
+                                                "7z": ["-p"], "7za": ["-p"], "7zz": ["-p"], "zip": ["-P"], "unzip": ["-P"], "openssl": ["-pass", "-passin", "-passout", "-k", "-K"]]
 
 /// Hides values in a command line that look like secrets. Best effort: it prefers hiding too much.
 public func maskSecrets(_ arguments: [String]) -> [String] {
@@ -119,8 +126,9 @@ public func summarize(_ arguments: [String], program path: String?) -> [String] 
     let words = isTitle ? title.split(separator: " ").map(String.init) : arguments.filter { !$0.isEmpty }
     let name = ((path ?? words.first ?? "") as NSString).lastPathComponent.lowercased()
     let runsScripts = isInterpreter(name)
-    var out = [isTitle ? words[0] : ((words.first ?? "") as NSString).lastPathComponent], mayBeCommand = true, scriptSeen = !runsScripts || isTitle
-    if out[0].contains(where: { $0 == "=" || $0 == ":" }) || out[0].count > 64 { out[0] = "…" }
+    // argv[0] is free text. The kernel knows the program, and of a title only names known to be harmless stay.
+    let isKnown = ["npm", "npx", "pnpm", "yarn", "bun", "corepack"].contains(words.first)
+    var out = [isTitle ? (isKnown ? words[0] : "…") : path.map { ($0 as NSString).lastPathComponent } ?? "…"], mayBeCommand = true, scriptSeen = !runsScripts || isTitle
     for word in words.dropFirst().prefix(30) {
         if !scriptSeen, isScript(word) {
             out.append(maskPatterns(word)); scriptSeen = true; mayBeCommand = true

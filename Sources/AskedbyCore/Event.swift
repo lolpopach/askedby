@@ -73,6 +73,7 @@ public struct Event: Codable, Equatable, Sendable {
     /// Automation only: the app that would be controlled.
     public private(set) var target: String?
     public private(set) var targetIdentifier: String?
+    public private(set) var targetPath: String?
     /// Outermost first; the last one is the process that asked.
     public private(set) var ancestry: [Step]
     public private(set) var ancestryNote: String?
@@ -97,13 +98,17 @@ public struct Event: Codable, Equatable, Sendable {
 
     static let unknownService = "unknown permission"
 
-    /// Everything except the processes. `name` or `refuse` add those.
+    /// With the processes as the log names them. `name` adds what the machine knows about them.
     public init(_ r: Request) {
         self.init(id: r.id, kind: [.prompt: .prompt, .maybe: .maybe, .check: .check][r.kind]!, time: r.time, service: r.service ?? Self.unknownService)
         delayed = r.delayed
         answer = r.result.map { Answer(value: $0.value, reason: $0.reason, time: r.time.addingTimeInterval(r.answerDelay)) }
-        if case .refused(let why) = r.verdict { refuse(why, r.unreadable) }
-        else if case .proven(let proof) = r.verdict { grantee = r.grantee; target = proof.target.map { ($0.party.path as NSString).lastPathComponent }; targetIdentifier = proof.target?.party.identifier }
+        func look(_ p: Party) -> Process { Process(name: (p.path as NSString).lastPathComponent, pid: p.pid, path: p.path, identifier: p.identifier, running: false, confirmed: false, signature: nil) }
+        switch r.verdict {
+        case .refused(let why): refuse(why, r.unreadable)
+        case .proven(let proof): grantee = r.grantee; name(proof, targetName: nil, look: look)
+        case .missing(let app): if let app { name(blamed: app, look: look) }
+        }
         setAllow()
     }
 
@@ -126,7 +131,7 @@ public struct Event: Codable, Equatable, Sendable {
         askedByNote = nil
         askedBy = look(proof.asker.party)
         blamed = proof.blamed == proof.asker ? askedBy : look(proof.blamed.party)
-        if let t = proof.target { target = targetName ?? target; targetIdentifier = t.party.identifier }
+        if let t = proof.target?.party { target = targetName ?? (t.path as NSString).lastPathComponent; targetIdentifier = t.identifier; targetPath = t.path }
         setAllow()
     }
 
@@ -145,7 +150,7 @@ public struct Event: Codable, Equatable, Sendable {
     public mutating func refuse(_ why: String, _ lines: [String]) {
         askedByNote = attribution == .refused ? askedByNote : "cannot tell: " + why
         attribution = .refused
-        askedBy = nil; blamed = nil; grantee = nil; target = nil; targetIdentifier = nil; ancestry = []; ancestryNote = nil; candidates = nil
+        askedBy = nil; blamed = nil; grantee = nil; target = nil; targetIdentifier = nil; targetPath = nil; ancestry = []; ancestryNote = nil; candidates = nil
         for l in lines where unreadable.count < 3 && !unreadable.contains(l) { unreadable.append(l) }
         setAllow()
     }
@@ -163,15 +168,17 @@ public struct Event: Codable, Equatable, Sendable {
         if new.attribution == .refused { e.refuse(String((new.askedByNote ?? "").dropFirst("cannot tell: ".count)), new.unreadable) }
         if e.attribution != .refused, kind != .localNetwork {
             func same(_ a: Process?, _ b: Process?) -> Bool { a == nil || b == nil || (a!.pid == b!.pid && a!.path == b!.path) }
-            if !same(askedBy, new.askedBy) || !same(blamed, new.blamed) { e.refuse("two readings of the log contradict each other.", []) }
+            if !same(askedBy, new.askedBy) || !same(blamed, new.blamed) || (targetPath != nil && new.targetPath != nil && targetPath != new.targetPath) { e.refuse("two readings of the log contradict each other.", []) }
             else if attribution == .missing, new.attribution == .proven {
                 e.attribution = .proven
-                e.askedBy = new.askedBy; e.askedByNote = nil; e.blamed = new.blamed; e.grantee = new.grantee; e.target = new.target; e.targetIdentifier = new.targetIdentifier
+                e.askedBy = new.askedBy; e.askedByNote = nil; e.blamed = new.blamed; e.grantee = new.grantee; e.target = new.target; e.targetIdentifier = new.targetIdentifier; e.targetPath = new.targetPath
                 e.ancestry = new.ancestry; e.ancestryNote = new.ancestryNote; e.allow = new.allow
             } else if ancestry.isEmpty, !new.ancestry.isEmpty { e.ancestry = new.ancestry; e.ancestryNote = new.ancestryNote }
         }
         if kind == .localNetwork { e.blamed = blamed ?? new.blamed; if e.blamed != nil, blamed == nil { e.askedByNote = new.askedByNote } }
-        e.answer = answer ?? new.answer
+        // If the two contradict each other, the new answer may be that of another request.
+        let contradict = e.attribution == .refused && attribution != .refused && new.attribution != .refused
+        if let a = new.answer, !contradict, answer?.value != a.value || answer?.reason != a.reason { e.answer = a }
         e.delayed = delayed || new.delayed
         e.count = [count, new.count].compactMap { $0 }.max()
         return e
