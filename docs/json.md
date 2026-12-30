@@ -13,11 +13,11 @@ Times are ISO 8601 in UTC with milliseconds.
 | `sources` | `history`, `log` or both |
 | `recordingSince` | the background recorder has been listening since then. macOS can still drop lines silently. Missing if it is not running |
 | `checkedAt` | the last time a test line of the recorder came back from the log. It writes one per minute |
-| `dropped` | log lines and requests that were skipped because there were too many at once |
+| `dropped` | log lines and requests that were skipped because there were too many at once. Silent checks are skipped first and prompts last |
 | `promptLinesSince` | oldest log line that can prove a prompt. Missing if there is none or the log was not read |
 | `events` | list of events, oldest first |
 
-`askedby watch --json` prints one event per line. When there is news about a prompt (an answer, macOS held it back, or later lines make it unclear who asked), the event is printed again with the same `id` and the new values. The last one replaces all before it: with `attribution` `refused`, a name or an answer that was printed earlier does not count any more.
+`askedby watch --json` prints one event per line. When there is news about a prompt (an answer, macOS held it back, or later lines make it unclear who asked), the event is printed again with the same `id` and the new values. The last one replaces all before it: with `attribution` `refused`, a name or an answer that was printed earlier does not count any more, and it is in no field of the new object. A `local-network` event that comes again without `grantee` has lost its bundle id in the same way.
 
 An event:
 
