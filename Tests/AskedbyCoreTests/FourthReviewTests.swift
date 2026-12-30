@@ -57,6 +57,18 @@ import Testing
         #expect(c.takeSpoiled().contains { $0 === first }, "whoever showed it has to hear of it")
     }
 
+    /// The tccd of the system passes some microphone requests to the tccd of the user. There the asker is tccd itself, not the
+    /// process in the message id (seen on macOS 27.3.1 for coreaudiod: 2 of 306 requests). No name, but the prompt stays.
+    @Test func aRequestThatTccdPassedOnHasNoName() throws {
+        let tccd = "{TCCDProcess: identifier=com.apple.tccd, pid=5, auid=0, euid=0, binary_path=/System/Library/PrivateFrameworks/TCC.framework/Support/tccd}"
+        let chain = "responsible={TCCDProcess: identifier=App, pid=10, auid=501, euid=501, responsible_path=/App, binary_path=/App}, accessing={TCCDProcess: identifier=helper, pid=20, auid=501, euid=501, binary_path=/bin/helper}, requesting=\(tccd),"
+        let c = feed([ThirdReview.request("614.1", "kTCCServiceMicrophone", tool: 20), "AttributionChain: " + chain,
+                      "AUTHREQ_PROMPTING: msgID=614.1, service=kTCCServiceMicrophone, subject=Sub:{App}Resp:{TCCDProcess: identifier=App, pid=10, auid=501, euid=501, responsible_path=/App, binary_path=/App},"])
+        #expect(!c.requests.contains { $0.asker != nil })
+        let prompt = Event(try #require(c.requests.first { $0.kind == .prompt }))
+        #expect(prompt.service == "kTCCServiceMicrophone" && prompt.askedBy == nil)
+    }
+
     @Test func aLateAnswerThatDoesNotCountDoesNotCountTwiceEither() {
         let c = feed([promptLines()[0]])
         for _ in 0..<2 { c.ingest(entry(ThirdReview.result("614.1", 2, 4), at: 100)) }

@@ -166,7 +166,7 @@ public struct Event: Codable, Equatable, Sendable {
 
     /// Two requests used one activity, so nobody knows which line was about which.
     mutating func doubtActivity() {
-        refuse("the log lines of two requests cannot be told apart.", [])
+        refuse("the log lines may be from more than one request.", [])
         answer = nil
     }
 

@@ -76,7 +76,7 @@ public final class Request {
 extension Request {
     /// Another request used the same activity. Only what one line says all by itself is left.
     fileprivate func spoil() {
-        evidence.refuse("the log lines of two requests cannot be told apart.")
+        evidence.refuse("the log lines may be from more than one request.")
         result = nil
     }
 
