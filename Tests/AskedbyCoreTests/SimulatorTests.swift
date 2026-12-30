@@ -4,7 +4,7 @@ import Testing
 
 // tccd and its log, with everything that can bring lines of two requests together: the same permission several times, several
 // Automation requests, no activity, pids and message ids that come back, prompts that are held back for an hour, and lines
-// that are lost, repeated or swapped. Then the way of a request through askedby: read, written to JSON and read again,
+// that are lost, one by one or in a row, repeated or swapped. Then the way of a request through askedby: read, written to JSON and read again,
 // a second reading of the log, and both put together.
 
 /// One request, and when each of its lines was written.
@@ -55,10 +55,14 @@ private struct Played {
         return all
     }
 
-    /// What one reading of the log finds. `loss` of 10 lines are gone, and `isLate`: the short-lived ones too.
+    /// What one reading of the log finds. `loss` of 10 lines are gone (1: a hole instead), and `isLate`: the short-lived ones too.
     private static func read(_ all: [Played], loss: Int, isLate: Bool, isUntidy: Bool, _ dice: inout Dice) -> [Event] {
         var log = all.flatMap { p in p.lines.map { entry($0.text, at: $0.time, thread: p.thread, activity: p.activity) } }.sorted { $0.time < $1.time }
-        log.removeAll { _ in Int.random(in: 0..<10, using: &dice) < loss }
+        if loss == 1, log.count > 4 {
+            // A hole: everything from one line to another. It can leave just the answer of a request.
+            let ends = [Int.random(in: 1..<log.count, using: &dice), Int.random(in: 1..<log.count, using: &dice)].sorted()
+            log.removeSubrange(ends[0]..<ends[1])
+        } else { log.removeAll { _ in Int.random(in: 0..<10, using: &dice) < loss } }
         if isLate { log.removeAll { $0.isShortLived } }
         if isUntidy, log.count > 2 { for _ in 0..<2 {
             let i = Int.random(in: 0..<log.count - 1, using: &dice), a = log[i], b = log[i + 1]
@@ -99,7 +103,11 @@ private struct Played {
         if all.contains(where: { fits($0) }) { return nil }
         let isAutomation = e.service == "kTCCServiceAppleEvents" ? " (Automation)" : ""
         // What would have to be left out to make it true.
-        if all.contains(where: { fits($0, answer: false) }) { return "answer\(isAutomation)" }
+        if let p = all.first(where: { fits($0, answer: false) }) {
+            // The answer line holds an id, a value and a reason, nothing else.
+            func usedAgain(_ q: Played) -> Bool { q.start != p.start && q.it.id == p.it.id && q.thread == p.thread && q.activity == p.activity && q.it.answer?.value == e.answer?.value && q.it.answer?.reason == 2 }
+            return isAutomation.isEmpty && p.activity != 0 && all.contains(where: usedAgain) ? "answer (same id, thread and activity again)" : "answer\(isAutomation)"
+        }
         if all.contains(where: { fits($0, prompt: false, answer: false) }) { return "prompt\(isAutomation)" }
         if all.contains(where: { fits($0, service: false, prompt: false, answer: false) }) { return "permission\(isAutomation)" }
         if all.contains(where: { fits($0, name: false, app: false) }) { return "name\(isAutomation)" }
@@ -120,7 +128,7 @@ private struct Played {
             }
             // A second look at the same log finds more or less of it.
             var list = EventList(seen.compactMap { decode(Event.self, Data(json($0, pretty: false).utf8)) })
-            let again = Self.read(all, loss: [0, 3, 8].randomElement(using: &dice)!, isLate: Bool.random(using: &dice), isUntidy: false, &dice)
+            let again = Self.read(all, loss: [0, 1, 3, 8].randomElement(using: &dice)!, isLate: Bool.random(using: &dice), isUntidy: false, &dice)
             again.forEach { list.merge($0) }
             seen += again + list.events
             // The same through the history file, with a clean-up in between.
@@ -129,16 +137,18 @@ private struct Played {
                 shown += 1; if e.askedBy != nil { named += 1 }
                 guard let what = Self.wrong(e, all) else { continue }
                 count[what, default: 0] += 1
-                // Two Automation requests at the same instant in one thread and activity, and just the lines lost that would tell
-                // them apart. Automation has no lines with an id for the prompt, so nothing can. macOS does not do this: a thread
-                // waits for the answer before it goes on. It is counted and printed, and README says so.
-                if places == .sharedAtOnce, what.hasSuffix("(Automation)") { continue }
+                // What no reader of the log can tell apart, because every line that would is lost. It takes two requests in one
+                // thread and activity, which was never seen. Counted, printed, limited below, and in the README:
+                // the answer to an Automation prompt has no id, and that answer or the whole prompt can be another one's;
+                // and of a second request with the same id only the answer is left.
+                if places == .sharedAtOnce && what == "prompt (Automation)" || [.sharedAtOnce, .sharedOneAfterTheOther].contains(places) && ["answer (Automation)", "answer (same id, thread and activity again)"].contains(what) { continue }
                 if bad.count < 6 { bad.append("round \(round), \(loss) of 10 lost\(isUntidy ? ", untidy" : ""), wrong \(what): \(e.id) \(e.kind) \(e.service) by \(e.askedBy?.path ?? "-") \(e.answer?.text ?? "-") at \(e.time.timeIntervalSince1970 - 1_800_000_000)\n"
                     + all.map { "      \($0.it.id) \($0.it.scene.shape) \($0.it.service) \($0.it.scene.asker.path) prompts \($0.it.prompts) \($0.it.answer.map { "\($0)" } ?? "-") \($0.start)...\($0.end)" }.joined(separator: "\n")) }
             }
         }
         print("simulator, \(places): \(Fuzz.rounds * 2) rounds, \(shown) events, \(named) with a name, wrong: \(count.isEmpty ? "0" : count.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", "))")
         #expect(bad.isEmpty, "\(bad.joined(separator: "\n"))")
+        #expect(count.values.reduce(0, +) <= 4 + Fuzz.rounds / 400, "more than what cannot be told apart")
         if places == .own { #expect(prompts > 0 && complete == prompts, "\(complete) of \(prompts) prompts are complete if no line is lost") }
     }
 }

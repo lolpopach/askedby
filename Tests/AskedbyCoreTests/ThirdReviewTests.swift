@@ -70,6 +70,15 @@ import Testing
         #expect(answer([start] + promptLines(), [Self.request("614.2", "kTCCServiceCamera", tool: 21)]) == nil, "another request in the same place")
     }
 
+    @Test(arguments: [3, 4, 5, 6, 12]) func onlyAPersonAnswersAPrompt(reason: Int) throws {
+        let lines = [Self.request("614.1", "kTCCServiceSystemPolicyDocumentsFolder", tool: 20)] + promptLines()
+        let c = feed(lines + [Self.result("614.1", 2, reason)])
+        c.ingest(entry(Self.result("614.1", 2, 2), at: 100)) // the id is used up
+        let e = Event(try #require(c.requests.first))
+        #expect(e.kind == .prompt && e.answer == nil)
+        #expect(EventList([Event(feed(lines).requests[0]), e]).events.map(\.answer) == [nil])
+    }
+
     @Test func twoAnswersAreNoAnswer() throws {
         func reading(_ value: Int) throws -> Event { named(try #require(feed(promptLines() + [Self.result("614.1", value, 2)]).requests.first)) }
         let denied = try reading(0), allowed = try reading(2)

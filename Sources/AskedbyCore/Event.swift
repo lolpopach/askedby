@@ -106,6 +106,7 @@ public struct Event: Codable, Equatable, Sendable {
         startSeen = r.startSeen ? true : nil
         delayed = r.delayed
         answer = r.result.map { Answer(value: $0.value, reason: $0.reason, time: r.time.addingTimeInterval(r.answerDelay)) }
+        dropImpossibleAnswer()
         func look(_ p: Party) -> Process { Process(name: (p.path as NSString).lastPathComponent, pid: p.pid, path: p.path, identifier: p.identifier, running: false, confirmed: false, signature: nil) }
         switch r.verdict {
         case .refused(let why): refuse(why, r.unreadable)
@@ -147,6 +148,11 @@ public struct Event: Codable, Equatable, Sendable {
     public mutating func trace(_ steps: [Step], note: String?) {
         guard attribution == .proven else { return }
         ancestry = steps; ancestryNote = note
+    }
+
+    /// Only a person answers a prompt. A policy or a stored answer came from another request, whose own lines were lost.
+    private mutating func dropImpossibleAnswer() {
+        if kind == .prompt, answer?.reason != 2 { answer = nil }
     }
 
     /// Removes every name for good.
@@ -211,6 +217,7 @@ public struct Event: Codable, Equatable, Sendable {
         // An answer of which nobody knows whose it is, is none. Once it is gone it does not come back.
         if e.attribution != .refused { e.answer = answer ?? new.answer }
         else if attribution != .refused || new.attribution != .refused || answer?.value != new.answer?.value || answer?.reason != new.answer?.reason { e.answer = nil }
+        e.dropImpossibleAnswer()
         e.delayed = delayed || new.delayed
         e.count = [count, new.count].compactMap { $0 }.max()
         return e
