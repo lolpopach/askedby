@@ -76,9 +76,11 @@ struct Happened {
     }()
 
     /// nil, or what is wrong with what the correlator would let someone show.
-    static func wrong(_ c: Correlator, _ all: [Happened]) -> String? {
+    /// `orphans` are answers whose request lost every line with its id. The answer line has no id, so nobody can tell that it is not the open request's.
+    static func wrong(_ c: Correlator, _ all: [Happened], orphans: [(value: Int, reason: Int)] = []) -> String? {
         for r in c.requests {
             let owner = r.messageID.flatMap { id in all.first { $0.id == id } }
+            if let owner, let result = r.result, r.kind != .check, owner.answer?.value != result.value || owner.answer?.reason != result.reason, !orphans.contains(where: { $0 == result }) { return "answer \(result) for \(r.id), it was \(owner.answer.map { "\($0)" } ?? "none")" }
             switch r.verdict {
             case .refused: break
             case .missing(let blamed):
@@ -94,7 +96,7 @@ struct Happened {
         return nil
     }
 
-    /// Every type of line, cut at every byte with a mark, and as long as macOS makes it, without one. Alone and among the others.
+    /// Every type of line, cut at many places with a mark (at every byte with ASKEDBY_FUZZ=100000), and as long as macOS makes it, without one. Alone and among the others.
     @Test func noCutMakesAName() {
         var tried = 0, bad: [String] = [], count = 0
         for shape in Scene.Shape.allCases { for (n, forged) in Self.forgeries.enumerated() { for part in 0..<4 {
@@ -144,6 +146,7 @@ struct Happened {
             }
             let loss = [0, 2, 5, 8].randomElement(using: &dice)!
             var lines = all.map { $0.calls.map { $0.logged(mark: false) }.filter { _ in Int.random(in: 0..<10, using: &dice) >= loss } }
+            let orphans = zip(all, lines).filter { !$1.contains { $0.contains("msgID=") } && $1.contains { $0.hasPrefix("REPLY_MSG") } }.compactMap { $0.0.answer }
             let c = Correlator()
             var now = 0.0
             // Usually one after the other, sometimes mixed.
@@ -151,7 +154,7 @@ struct Happened {
             while let i = mixed ? lines.indices.filter({ !lines[$0].isEmpty }).randomElement(using: &dice) : lines.firstIndex(where: { !$0.isEmpty }) {
                 c.ingest(entry(lines[i].removeFirst(), at: now)); now += 0.01
             }
-            if let what = Self.wrong(c, all) { count[what.drop { !$0.isLetter }.prefix { $0 != " " }, default: 0] += 1; if bad.count < 5 { bad.append("round \(round), \(loss) of 10 lines lost\(mixed ? ", mixed" : ""): \(what)") } }
+            if let what = Self.wrong(c, all, orphans: orphans) { count[what.drop { !$0.isLetter }.prefix { $0 != " " }, default: 0] += 1; if bad.count < 5 { bad.append("round \(round), \(loss) of 10 lines lost\(mixed ? ", mixed" : ""): \(what)") } }
             if loss == 0, !mixed { total += all.count; named += c.requests.filter { if case .proven = $0.verdict { true } else { false } }.count }
         }
         print("shared thread and activity: \(Self.rounds * 5) rounds, wrong: \(count)")

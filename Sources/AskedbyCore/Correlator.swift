@@ -33,8 +33,12 @@ public final class Request {
     public var unreadable: [String] { evidence.lines }
     /// tccd held the dialog back. Seen when the screen was locked.
     public internal(set) var delayed = false
-    /// `authValue` and `authReason` of the final answer.
-    public internal(set) var result: (value: Int, reason: Int)?
+    /// `authValue` and `authReason` of the final answer. The line that is left of it in the end has no message id. Where macOS
+    /// showed something, such a line counts only if it is the answer of a person and no other request was open there.
+    public var result: (value: Int, reason: Int)? { !hasTiedResult && (hadCompany || prompted && lastAnswer?.reason != 2) ? nil : lastAnswer }
+    var lastAnswer: (value: Int, reason: Int)?
+    /// Two requests of the same thread and activity were unanswered at the same time.
+    var hadCompany = false
 
     /// false once a line says that this request never shows anything.
     public var canPrompt: Bool { preflight != true && !neverPrompts }
@@ -90,6 +94,8 @@ public final class Correlator {
 
     private var byContext: [String: Request] = [:]
     private var byMessageID: [String: Request] = [:]
+    /// Where the next answer belongs to a request of which only the result line is left.
+    private var foreignAnswers: Set<String> = []
     private var blockByThread: [UInt64: NetworkBlock] = [:]
     private var blockByProcess: [String: NetworkBlock] = [:]
     private var serial = 0
@@ -167,16 +173,23 @@ public final class Correlator {
         }
         if m.hasPrefix("AUTHREQ_RESULT: ") {
             // The result can come long after the other lines expired; alone it says nothing.
-            guard let id = messageID(m), let r = byMessageID[key(e, id)], let line = WholeLine(m),
-                  let value = line.number(", authValue="), let reason = line.number(", authReason=") else { return nil }
+            // Its REPLY_MSG comes next, and must not go to another request.
+            guard let id = messageID(m), let r = byMessageID[key(e, id)] else {
+                if foreignAnswers.count > 1000 { foreignAnswers = [] }
+                foreignAnswers.insert(context(e))
+                return nil
+            }
+            work(on: r, e)
+            guard let line = WholeLine(m), let value = line.number(", authValue="), let reason = line.number(", authReason=") else { return nil }
+            if r.hasTiedResult { return r }
             r.hasTiedResult = true
             return answered(r, value, reason, e)
         }
         if m.hasPrefix("REPLY_MSG: ") {
             // One tab: the answer itself, not an entry in a list of stored answers.
             guard let line = WholeLine(m), let value = line.number("\n\tauth_value="), let reason = line.number("\n\tauth_reason="),
-                  let r = byContext.removeValue(forKey: context(e)) else { return nil } // the request is finished, what follows is another
-            return r.hasTiedResult ? r : answered(r, value, reason, e)
+                  foreignAnswers.remove(context(e)) == nil, let r = byContext.removeValue(forKey: context(e)) else { return nil } // the request is finished, what follows is another
+            return r.result == nil ? answered(r, value, reason, e) : r
         }
         if let text = after("Handling access request to ", m) {
             let r = current(e), name = serviceName(text)
@@ -215,7 +228,7 @@ public final class Correlator {
     }
 
     private func answered(_ r: Request, _ value: Int, _ reason: Int, _ e: LogEntry) -> Request {
-        r.result = (value, reason)
+        r.lastAnswer = (value, reason)
         r.answerDelay = max(0, e.time.timeIntervalSince(r.time))
         return r
     }
@@ -258,8 +271,14 @@ public final class Correlator {
         serial += 1
         let r = Request(time: e.time, serial: serial, origin: "\(e.pid).\(e.activity)")
         requests.append(r)
-        if e.activity != 0 { byContext[context(e)] = r } // without an activity nothing ties two lines together
+        work(on: r, e)
         return r
+    }
+
+    /// The next lines without an id belong to this one. Without an activity nothing ties two lines together.
+    private func work(on r: Request, _ e: LogEntry) {
+        guard e.activity != 0 else { return }
+        if let old = byContext.updateValue(r, forKey: context(e)), old !== r, old.result == nil { old.hadCompany = true; r.hadCompany = true }
     }
 
     /// Lines without an id go to the request that the same thread is working on, in the same activity, until it is answered.
@@ -289,7 +308,7 @@ public final class Correlator {
             byMessageID[key(e, id)] = r
         }
         r.touched = e.time
-        if e.activity != 0 { byContext[context(e)] = r }
+        work(on: r, e)
         return r
     }
 

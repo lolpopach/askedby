@@ -90,6 +90,7 @@ The recorder stops when the program is moved or deleted, and starts again when i
 - **Logged is not always visible.** macOS can hold a prompt back, for example until the screen is unlocked, and show it hours later, even if the program has exited by then. If the recorder saw the request, `askedby` adds the answer to it. If not, it says that the log does not name who asked.
 - **A process writes its own command line.** The path comes from the kernel, or from the log if the process has exited; the arguments are only what the process says. An app also chooses its own name, so the path is always shown with it. Masking secrets is best effort: a review got 10 of 10 unusual forms past it. Those are covered now, others will not be.
 - **Long paths are not explained.** macOS cuts log lines after about 1,020 bytes, so `askedby` does not read lines of 1,000 bytes or more and then names nobody. The limit was measured on macOS 27.3.1. A version that cuts shorter lines without a mark could make it believe a forged name; `scripts/check-live.sh` tests for that.
+- **The answer can belong to another request.** The log line with the answer often has no request id. If a prompt is open and the log lost every other line of a second request from the same place in macOS, that request's answer can be shown for the prompt. This changes the answer that is shown, not the name.
 - **A process can start another program under the same pid.** The log has only the pid and the path. If a program starts its own file again before `askedby` looks, the command line and the signature are those of the second start. Once the recorder has looked, it notices the change.
 - **A signature says who, not whether it is safe.** For `node`, `python3` or `zsh` it covers the interpreter and says nothing about the script.
 - **Automation can mean much more than its name.** Allow for Terminal, iTerm2 or Script Editor lets a program run commands with that app's permissions, and Finder [has access to all files](https://attack.mitre.org/techniques/T1548/006/). `askedby` says so for these apps and System Events, not for others with similar powers.
@@ -99,13 +100,13 @@ The recorder stops when the program is moved or deleted, and starts again when i
 
 ## Cost
 
-Measured on one Apple silicon Mac with macOS 27.3.1. The first row is this version. The second is from the outside review, on the build before it, with more going on.
+Measured on one Apple silicon Mac with macOS 27.3.1. The first row is this version. The second is from the outside review, on an earlier build, with more going on. The rest was measured on earlier builds.
 
 | | |
 |---|---|
-| Recorder for 10 minutes, unlocked Mac with other programs building, no new prompt | 0.25 s of CPU time, 6 MB, 37 wakeups, plus 0.26 s and 3.5 MB for its `log stream` |
+| Recorder for 10 minutes, unlocked Mac, nothing heavy running, no new prompt | 0.11 s of CPU time, 4 MB, plus 0.12 s and 3 MB for its `log stream` |
 | The same on a busier Mac | 1.5 s of CPU time, plus 1.6 s for its `log stream` |
-| macOS' own `diagnosticd` in the first run | 0.17 s of CPU time in total |
+| macOS' own `diagnosticd` in 10 minutes | 0.17 s of CPU time in total |
 | Start of the recorder, once | about 2 s of CPU time |
 | `askedby`, answered from the history | 0.07 s |
 | `askedby`, reading the last 5 minutes of the log | 1.0 to 1.8 s, almost all of it `/usr/bin/log` |
