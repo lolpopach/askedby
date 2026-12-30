@@ -71,6 +71,14 @@ private final class Folder {
         var refused = rest
         refused.refuse("test", [])
         #expect(EventList([refused, whole]).events.count == 2, "a refusal does not disappear")
+
+        // One activity can hold several requests: another permission, another time, or a prompt next to a check is another request.
+        let other = edited(rest) { $0["service"] = "kTCCServiceAppleEvents" }, late = edited(rest) { $0["time"] = "2027-01-15T08:00:09.000Z" }
+        let check = edited(whole) { $0["kind"] = "check" }, asked = edited(rest) { $0["kind"] = "prompt"; $0["service"] = whole.service }
+        for (a, b) in [(whole, other), (whole, late), (check, asked)] {
+            #expect(EventList([a, b]).events.count == 2)
+            #expect(EventList([b, a]).events.count == 2)
+        }
     }
 
     /// The clock was set back, and tccd's ids start again: 40 ids, each used twice, never the wrong name.

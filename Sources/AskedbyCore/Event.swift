@@ -95,9 +95,11 @@ public struct Event: Codable, Equatable, Sendable {
         settings = Service.find(service)?.settings
     }
 
+    static let unknownService = "unknown permission"
+
     /// Everything except the processes. `name` or `refuse` add those.
     public init(_ r: Request) {
-        self.init(id: r.id, kind: [.prompt: .prompt, .maybe: .maybe, .check: .check][r.kind]!, time: r.time, service: r.service ?? "unknown permission")
+        self.init(id: r.id, kind: [.prompt: .prompt, .maybe: .maybe, .check: .check][r.kind]!, time: r.time, service: r.service ?? Self.unknownService)
         delayed = r.delayed
         answer = r.result.map { Answer(value: $0.value, reason: $0.reason, time: r.time.addingTimeInterval(r.answerDelay)) }
         if case .refused(let why) = r.verdict { refuse(why, r.unreadable) }

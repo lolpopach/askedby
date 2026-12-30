@@ -5,7 +5,7 @@ public struct EventList {
     public private(set) var events: [Event] = []
     private var index: [String: Int] = [:]
     /// By activity: requests with a message id, and leftovers whose message id was lost.
-    private var complete: [Substring: Int] = [:], leftover: [Substring: Int] = [:]
+    private var complete: [Substring: [Int]] = [:], leftover: [Substring: Int] = [:]
 
     public init(_ events: [Event] = []) { events.forEach { merge($0) } }
 
@@ -14,7 +14,7 @@ public struct EventList {
     func position(of id: String) -> Int? { index[id] }
 
     /// `<tccd's pid>.<activity>/<message id, or - if it was lost>`
-    private func parts(_ id: String) -> (activity: Substring, isLeftover: Bool) { (id.prefix { $0 != "/" }.drop { $0 != "." }, id.hasSuffix("/-")) }
+    private func parts(_ id: String) -> (activity: Substring, hasNoID: Bool) { (id.prefix { $0 != "/" }.drop { $0 != "." }, id.hasSuffix("/-")) }
 
     /// Returns the merged event when it says something new.
     @discardableResult
@@ -27,11 +27,16 @@ public struct EventList {
             events[i] = merged
             return merged
         }
-        // Leftovers of a request that is there in full are not another request. They are left out, not joined, and a refusal stays.
-        let (activity, isLeftover) = parts(event.id)
+        // Leftovers of a request that is there in full are not another request. They are left out, not joined. One activity can hold
+        // several requests, so only if nothing speaks against it: a refusal or a prompt never disappears.
+        func isLeftover(_ rest: Event, of whole: Event) -> Bool {
+            rest.attribution == .missing && abs(rest.time.timeIntervalSince(whole.time)) < 5
+                && (rest.service == whole.service || rest.service == Event.unknownService) && (rest.kind != .prompt || whole.kind == .prompt)
+        }
+        let (activity, hasNoID) = parts(event.id)
         if event.kind != .localNetwork {
-            if isLeftover, event.attribution == .missing, let i = complete[activity], near(i) { return nil }
-            if !isLeftover, let i = leftover[activity], events[i].attribution == .missing, near(i) {
+            if hasNoID, let all = complete[activity], all.contains(where: { isLeftover(event, of: events[$0]) }) { return nil }
+            if !hasNoID, let i = leftover[activity], isLeftover(events[i], of: event) {
                 index[events[i].id] = nil
                 leftover[activity] = nil
                 add(event, at: i)
@@ -47,8 +52,8 @@ public struct EventList {
         events[i] = event
         index[event.id] = i
         guard event.kind != .localNetwork else { return }
-        let (activity, isLeftover) = parts(event.id)
-        if isLeftover { leftover[activity] = i } else { complete[activity] = i }
+        let (activity, hasNoID) = parts(event.id)
+        if hasNoID { leftover[activity] = i } else { complete[activity, default: []].append(i) }
     }
 
     /// Keeps the newest.

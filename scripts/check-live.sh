@@ -36,6 +36,8 @@ for name, events in (("watch", watch), ("askedby", show["events"])):
     assert not [e for e in events if e.get("askedBy", {}).get("pid") in (bad, 1) or "Safari" in json.dumps(e.get("askedBy"))], f"{name}: a crafted path was believed"
 mine = [e for e in watch if e.get("askedBy", {}).get("pid") == good]
 assert mine[0]["ancestry"][-1]["pid"] == good and len(mine[0]["ancestry"]) > 1 and mine[0]["askedBy"]["confirmed"], mine[0]
+ids = [{e["id"] for e in events if e.get("askedBy", {}).get("pid") == good} for events in (watch, show["events"])]
+assert ids[0] == ids[1], f"the live stream and the log give different ids: {ids}"
 assert [e for e in watch if e["attribution"] == "refused"], "the crafted path was not noticed"
 print(f"named the right program {len(mine)} times, refused {len([e for e in watch if e['attribution'] == 'refused'])} crafted requests")
 P
