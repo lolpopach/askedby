@@ -16,10 +16,11 @@ done
 lipo -create "${slices[@]}" -output "dist/$name/askedby"
 strip -x "dist/$name/askedby"
 # Ad hoc by default. Set SIGN_IDENTITY to a Developer ID to sign for real.
-codesign --force --sign "${SIGN_IDENTITY:--}" --identifier askedby --options runtime "dist/$name/askedby"
+codesign --force --sign "${SIGN_IDENTITY:--}" --identifier io.github.lolpopach.askedby --options runtime "dist/$name/askedby"
 cp LICENSE README.md "dist/$name/"
 
-tar -czf "dist/$name.tar.gz" -C dist "$name"
+# Without this, macOS packs its own attributes as extra files.
+COPYFILE_DISABLE=1 tar -czf "dist/$name.tar.gz" -C dist "$name"
 (cd dist && shasum -a 256 "$name.tar.gz" > SHA256SUMS)
 sum=$(cut -d' ' -f1 dist/SHA256SUMS)
 sed -i '' -e "s/^  sha256 \".*\"/  sha256 \"$sum\"/" -e "s/^  version \".*\"/  version \"$version\"/" Formula/askedby.rb

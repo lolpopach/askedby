@@ -116,7 +116,7 @@ private func parseParty(_ body: Bytes, twoPaths: Bool) -> Party? {
     }
     guard starts[0] == body.startIndex, find(", responsible_path=", in: body).count == (twoPaths ? 1 : 0) else { return nil }
     let values = ends.indices.map { body[ends[$0]..<($0 + 1 < starts.count ? starts[$0 + 1] : body.endIndex)] }
-    guard let pid = number(values[1]).flatMap({ Int32(exactly: $0) }), pid > 0, number(values[2]) != nil, number(values[3]) != nil else { return nil }
+    guard let pid = number(values[1]).flatMap({ Int32(exactly: $0) }), pid > 0, number(values[2]) != nil, number(values[3]) != nil, values.last!.first == 0x2F else { return nil }
     // Checked on every real line seen. A fake role in the app's path would therefore always appear twice.
     if twoPaths, !values[4].elementsEqual(values[5]) { return nil }
     return Party(identifier: string(values[0]), pid: pid, path: string(values.last!))

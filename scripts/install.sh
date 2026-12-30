@@ -21,12 +21,17 @@ name="askedby-$version-macos-universal"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 curl --proto "$allowed" --proto-redir =https -fsSL "$base/$name.tar.gz" -o "$tmp/$name.tar.gz"
 curl --proto "$allowed" --proto-redir =https -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS"
-(cd "$tmp" && grep -F "  $name.tar.gz" SHA256SUMS | shasum -a 256 -c - >/dev/null) || { echo "Checksum does not match. Nothing was installed." >&2; exit 1; }
-tar -xzf "$tmp/$name.tar.gz" -C "$tmp" "$name/askedby"
+# The one line that is a checksum and exactly this name.
+sum=$(awk -v n="$name.tar.gz" 'NF == 2 && $2 == n && $1 ~ /^[0-9a-f]+$/ && length($1) == 64 { print $1; c++ } END { exit c != 1 }' "$tmp/SHA256SUMS") &&
+    [ "$(shasum -a 256 < "$tmp/$name.tar.gz")" = "$sum  -" ] || { echo "Checksum does not match. Nothing was installed." >&2; exit 1; }
+# Only files and folders, and only the content of one file is taken out, so nothing in the archive can lead elsewhere.
+tar -tvzf "$tmp/$name.tar.gz" | awk '!/^[-d]/ { bad = 1 } / link to / || / -> / { bad = 1 } END { exit bad }' || { echo "The archive contains a link. Nothing was installed." >&2; exit 1; }
+tar -xzOf "$tmp/$name.tar.gz" "$name/askedby" > "$tmp/askedby"
+[ -s "$tmp/askedby" ] || { echo "The archive holds no program. Nothing was installed." >&2; exit 1; }
 mkdir -p "$bin"
-install -m 755 "$tmp/$name/askedby" "$bin/askedby"
+install -m 755 "$tmp/askedby" "$bin/askedby"
 echo "Installed $("$bin/askedby" --version) to $bin/askedby"
 case ":$PATH:" in
     *":$bin:"*) ;;
-    *) printf '%s is not in your PATH. For zsh, add this line to ~/.zshrc and open a new\nterminal:\n\n  export PATH="%s:$PATH"\n' "$bin" "$bin" ;;
+    *) printf '%s is not in your PATH. For zsh, add this line to ~/.zshrc and open a new\nterminal:\n\n  export PATH=%q:"$PATH"\n' "$bin" "$bin" ;;
 esac
