@@ -6,7 +6,7 @@ macOS tells you the first sentence. `askedby` tells you the second, and what All
 
 ![askedby explains a prompt from earlier: sync-contacts, started by an npm postinstall script, asked; macOS blames Demo Terminal](docs/demo.svg)
 
-*A real prompt on macOS 27.3.1, caused by an npm postinstall script inside a throwaway app made for this test. Shown 12 minutes later, from the recorder's history. The system log alone could no longer tell who had started `sync-contacts`, or its signature.*
+*A real prompt on macOS 27.3.1, caused by an npm postinstall script inside a throwaway app made for this test. Shown 12 minutes later, from a copy of the recorded entry. The system log alone could no longer tell who had started `sync-contacts`.*
 
 macOS puts the name of the responsible app in the prompt: your terminal, your editor, your agent app. The process that caused it can be five levels below, and Allow goes to the whole app, not to that process.
 
