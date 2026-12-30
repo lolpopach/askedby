@@ -88,8 +88,8 @@ private final class Folder {
             for i in 0..<40 { promptLines(child: child, id: "614.\(i)").forEach { c.ingest(entry($0, at: jump + Double(i) * 0.01, activity: UInt64(i + 1))) } }
         }
         let list = EventList(c.requests.map(named))
-        #expect(c.requests.count == 80 && list.events.count == 40)
-        #expect(list.events.allSatisfy { $0.attribution == .refused && $0.askedBy == nil }, "two programs under one id: nobody is named")
+        #expect(c.requests.count == 80 && list.events.count == 80)
+        #expect(list.events.allSatisfy { $0.kind == .prompt && $0.askedBy == nil }, "two programs under one id: nobody is named")
     }
 }
 

@@ -118,7 +118,7 @@ public final class History {
 
     /// In the order of the file, each event once. A line that is not JSON, such as one cut off by a power failure, is left out.
     private func items() throws -> (items: [Item], lines: Int) {
-        var list = EventList(), order: [(at: Int?, raw: Data)] = [], lines = 0, count: [Int: Int] = [:]
+        var list = EventList(), order: [(at: Int?, raw: Data, event: Event?)] = [], lines = 0, count: [Int: Int] = [:]
         // The recorder never writes more than `maxBytes`. The rest of the limit is for a file that something else has added to.
         for line in try read(Self.file, limit: maxBytes + Self.maxForeign)?.split(separator: 0x0A) ?? [] {
             lines += 1
@@ -128,14 +128,14 @@ public final class History {
                 guard e.obeysTheRule else { continue }
                 guard let at = list.place(e).at else { continue }
                 count[at, default: 0] += 1
-                if count[at] == 1 { order.append((at, raw)) }
+                if count[at] == 1 { order.append((at, raw, e)) }
             } else if let o = try? JSONSerialization.jsonObject(with: raw) as? [String: Any], let kind = o["kind"] as? String, Event.Kind(rawValue: kind) == nil {
-                order.append((nil, raw))
+                order.append((nil, raw, nil))
             }
         }
         return (order.compactMap { o in
             guard let at = o.at else { return .foreign(o.raw) }
-            return list.slots[at].map { .event($0, raw: count[at] == 1 ? o.raw : nil) }
+            return list.slots[at].map { .event($0, raw: count[at] == 1 && $0 == o.event ? o.raw : nil) }
         }, lines)
     }
 

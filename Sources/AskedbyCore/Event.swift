@@ -164,6 +164,12 @@ public struct Event: Codable, Equatable, Sendable {
         setAllow()
     }
 
+    /// Two requests used one activity, so nobody knows which line was about which.
+    mutating func doubtActivity() {
+        refuse("the log lines of two requests cannot be told apart.", [])
+        answer = nil
+    }
+
     private mutating func setService(_ name: String) {
         service = name
         serviceName = Service.find(name)?.name ?? name
@@ -197,7 +203,9 @@ public struct Event: Codable, Equatable, Sendable {
         if new.kind == .prompt { e.kind = .prompt } else if kind == .check { e.kind = new.kind }
         if new.time < time || (new.startSeen == true && startSeen != true) { e.time = new.time }
         e.startSeen = startSeen ?? new.startSeen
-        if service == Self.unknownService, new.service != service { e.setService(new.service) }
+        // A refused reading without a permission has seen two, or none that is certain.
+        if new.attribution == .refused, new.service == Self.unknownService { e.setService(Self.unknownService) }
+        else if service == Self.unknownService, new.service != service { if attribution != .refused { e.setService(new.service) } }
         else if service != new.service, new.service != Self.unknownService {
             e.setService(Self.unknownService)
             e.refuse("two readings of the log contradict each other.", [])
@@ -213,6 +221,7 @@ public struct Event: Codable, Equatable, Sendable {
                 e.ancestry = new.ancestry; e.ancestryNote = new.ancestryNote; e.allow = new.allow
             } else if ancestry.isEmpty, !new.ancestry.isEmpty { e.ancestry = new.ancestry; e.ancestryNote = new.ancestryNote }
         }
+        if kind == .localNetwork, grantee != new.grantee { e.grantee = nil } // see `Correlator.flood`
         if kind == .localNetwork { e.blamed = blamed ?? new.blamed; if e.blamed != nil, blamed == nil { e.askedByNote = new.askedByNote } }
         // An answer of which nobody knows whose it is, is none. Once it is gone it does not come back.
         if e.attribution != .refused { e.answer = answer ?? new.answer }

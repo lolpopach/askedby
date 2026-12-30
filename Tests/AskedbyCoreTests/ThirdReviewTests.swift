@@ -46,15 +46,18 @@ import Testing
     }
 
     @Test func aLifetimeOfAnIDEnds() {
-        let c = Correlator(), a = promptLines(child: "/bin/a"), b = promptLines(child: "/bin/b")
-        func start(_ at: Double) { c.ingest(entry(Self.request("614.1", "kTCCServiceSystemPolicyDocumentsFolder", tool: 20), at: at)) }
-        start(0); a.forEach { c.ingest(entry($0, at: 0.1)) }; c.ingest(entry(Self.result("614.1", 0, 2), at: 9))
-        b.forEach { c.ingest(entry($0, at: 100)) }; c.ingest(entry(Self.result("614.1", 2, 2), at: 104))
-        start(200); a.forEach { c.ingest(entry($0, at: 200.1)) }
-        let shown = c.requests.filter { $0.kind == .prompt }
-        #expect(shown.map { $0.asker?.path } == ["/bin/a", "/bin/b", "/bin/a"])
-        #expect(shown.map { $0.result?.value } == [0, 2, nil])
-        #expect(EventList(shown.map { named($0) }).events.map { $0.answer?.value } == [0, 2, nil])
+        for isOneActivity in [false, true] {
+            let c = Correlator(), a = promptLines(child: "/bin/a"), b = promptLines(child: "/bin/b")
+            func add(_ lines: [String], _ at: Double) { lines.forEach { c.ingest(entry($0, at: at, activity: isOneActivity ? 1 : UInt64(at / 100) + 1)) } }
+            func start(_ at: Double) { add([Self.request("614.1", "kTCCServiceSystemPolicyDocumentsFolder", tool: 20)], at) }
+            start(0); add(a, 0.1); add([Self.result("614.1", 0, 2)], 9)
+            add(b, 100); add([Self.result("614.1", 2, 2)], 104)
+            start(200); add(a, 200.1)
+            let shown = c.requests.filter { $0.kind == .prompt }
+            #expect(shown.map { $0.asker?.path } == (isOneActivity ? [nil, nil, nil] : ["/bin/a", "/bin/b", "/bin/a"]))
+            #expect(shown.map { $0.result?.value } == (isOneActivity ? [nil, nil, nil] : [0, 2, nil]))
+            #expect(EventList(shown.map { named($0) }).events.map { $0.answer?.value } == (isOneActivity ? [nil, nil, nil] : [0, 2, nil]))
+        }
     }
 
     /// Hours can lie between a prompt and its answer. If the log has the beginning and nothing else happened there, it counts.
@@ -139,9 +142,10 @@ import Testing
         #expect(c.blocks.map(\.count) == [2, 1] && c.blocks.allSatisfy { $0.bundleID == nil })
     }
 
-    @Test func aCompleteAutomationPromptIsStillNamedAndAnswered() throws {
+    @Test func aCompleteAutomationPromptIsStillNamed() throws {
         let c = feed([Self.automation("30.1", tool: 20), Self.own, Self.own, Self.handling(1), Self.chain("App", 10, "helper", 20, Self.finder), "Prompting for access to indirect object Finder by App", Self.reply(0, 2)])
         let e = named(try #require(c.requests.first))
-        #expect(c.requests.count == 1 && e.kind == .prompt && e.askedBy?.pid == 20 && e.target == "Finder" && e.answer?.text == "denied, by the user")
+        #expect(c.requests.count == 1 && e.kind == .prompt && e.askedBy?.pid == 20 && e.target == "Finder")
+        #expect(e.answer == nil, "that line has no id")
     }
 }

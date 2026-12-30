@@ -38,6 +38,7 @@ public struct EventList {
 
     /// `at` is nil if the event is left out.
     mutating func place(_ event: Event) -> (at: Int?, news: Event?) {
+        var event = event
         if let i = position(of: event) {
             if event.id.hasSuffix("/-") { return (i, nil) }
             let old = slots[i]!, merged = old.adding(event)
@@ -49,6 +50,11 @@ public struct EventList {
             if event.id.hasSuffix("/-") {
                 if complete[activity, default: []].contains(where: { isLeftover(event, of: slots[$0]!) }) { return (nil, nil) }
             } else {
+                // One request per activity, as in `Correlator`: with a second one, nobody knows which line was about which.
+                for i in complete[activity, default: []] where !isLongAgo(slots[i]!, event) {
+                    slots[i]!.doubtActivity()
+                    event.doubtActivity()
+                }
                 let gone = loose[activity, default: []].filter { isLeftover(slots[$0]!, of: event) }
                 if !gone.isEmpty { loose[activity]!.removeAll { gone.contains($0) } }
                 for i in gone { index[slots[i]!.id] = nil; slots[i] = nil }
@@ -57,6 +63,12 @@ public struct EventList {
         slots.append(event)
         add(event, at: slots.count - 1)
         return (slots.count - 1, event)
+    }
+
+    /// So long ago, or before a restart, that the numbers mean something else.
+    private func isLongAgo(_ a: Event, _ b: Event) -> Bool {
+        let (a, b) = (min(a.time, b.time), max(a.time, b.time))
+        return b.timeIntervalSince(a) > 86400 || a < bootedAt && b >= bootedAt
     }
 
     /// Lines that nobody can tie to a request, next to one that is there in full, are not another request. They are left out, not

@@ -95,21 +95,23 @@ extension Request {
     @Test func aPromptThatAppearsHoursLaterBelongsToTheOriginalRequest() throws {
         let asked = try #require(try fixture("microphone-child").requests.first { $0.kind == .prompt })
         let subject = "Sub:{org.example.ParentDemo}Resp:" + party("org.example.ParentDemo", 14531, "/Applications/ParentDemo.app/Contents/MacOS/launcher", responsible: true)
-        let c = Correlator(), tccdPid = try #require(Int32(asked.origin.prefix { $0 != "." }))
-        for (message, seconds) in [("AUTHREQ_PROMPTING: msgID=14533.1, service=kTCCServiceMicrophone, subject=\(subject),", 0.0),
-                                   ("Handling access request to kTCCServiceMicrophone, from \(subject), ReqResult(Auth Right: Unknown (None), promptType: 1,DB Action:None, UpdateVerifierData)", 0),
-                                   ("REPLY_MSG: msg={\n\tprompt_type=1 (0x1)\n\tauth_value=2 (0x2)\n\tresult=true\n\tauth_version=1 (0x1)\n\tauth_reason=2 (0x2)\n}", 1.8)] {
-            c.ingest(LogEntry(time: asked.time.addingTimeInterval(6 * 3600 + seconds), process: tccd, pid: tccdPid, thread: 9_008_963, activity: 26_013_585, message: message))
-        }
-        let late = try #require(c.requests.first)
-        #expect(late.id == asked.id && late.asker == nil && late.kind == .prompt)
-        #expect(Renderer(color: false, home: "").text(Event(late)).contains("can appear"))
-        let list = EventList([named(asked), named(late)])
-        #expect(list.events.count == 1 && list.events[0].askedBy?.pid == 14533)
+        let tccdPid = try #require(Int32(asked.origin.prefix { $0 != "." }))
         // When this was recorded, macOS had already dropped the line that has the answer and the id.
-        #expect(list.events[0].answer == nil)
-        c.ingest(LogEntry(time: asked.time.addingTimeInterval(6 * 3600 + 1.7), process: tccd, pid: tccdPid, thread: 9_008_963, activity: 26_013_585, message: ThirdReview.result("14533.1", 2, 2)))
-        #expect(EventList([named(asked), named(late)]).events.map { $0.answer?.text } == ["allowed, by the user"])
+        for hasResult in [false, true] {
+            let c = Correlator()
+            for (message, seconds) in [("AUTHREQ_PROMPTING: msgID=14533.1, service=kTCCServiceMicrophone, subject=\(subject),", 0.0),
+                                       ("Handling access request to kTCCServiceMicrophone, from \(subject), ReqResult(Auth Right: Unknown (None), promptType: 1,DB Action:None, UpdateVerifierData)", 0)]
+                + (hasResult ? [(ThirdReview.result("14533.1", 2, 2), 1.7999)] : [])
+                + [("REPLY_MSG: msg={\n\tprompt_type=1 (0x1)\n\tauth_value=2 (0x2)\n\tresult=true\n\tauth_version=1 (0x1)\n\tauth_reason=2 (0x2)\n}", 1.8)] {
+                c.ingest(LogEntry(time: asked.time.addingTimeInterval(6 * 3600 + seconds), process: tccd, pid: tccdPid, thread: 9_008_963, activity: 26_013_585, message: message))
+            }
+            let late = try #require(c.requests.first)
+            #expect(late.id == asked.id && late.asker == nil && late.kind == .prompt)
+            #expect(Renderer(color: false, home: "").text(Event(late)).contains("can appear"))
+            let list = EventList([named(asked), named(late)])
+            #expect(list.events.count == 1 && list.events[0].askedBy?.pid == 14533)
+            #expect(list.events[0].answer?.text == (hasResult ? "allowed, by the user" : nil))
+        }
     }
 
     @Test func silentChecksAreNotPrompts() throws {

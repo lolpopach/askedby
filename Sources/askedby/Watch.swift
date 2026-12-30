@@ -6,17 +6,10 @@ import AskedbyCore
 final class Watcher {
     static let subsystem = "io.github.lolpopach.askedby"
 
-    private let correlator = Correlator()
-    private let inspector: Inspector
-    private var captured: [Int: [Captured]] = [:]
-    /// By `serial`, because an id can come back.
-    private var shown: [Int: Event] = [:]
-    private var shownBlocks = Set<ObjectIdentifier>()
-    private var lines = 0
+    private let follower: Follower<[Captured]>
     /// The newest line, and the newest one of the kinds that macOS keeps for minutes.
     private var last: Date, lastLasting: LogEntry?
-    private let all: Bool, backfill: Bool, pulse: Double, patience: Double, arguments: [String]
-    private let emit: (Event, _ isUpdate: Bool) -> Void
+    private let backfill: Bool, pulse: Double, patience: Double, arguments: [String]
 
     private let lock = NSLock()
     private var stream: Process?, stopping = false
@@ -29,8 +22,9 @@ final class Watcher {
     /// With `from`, first reads what the log still has since then. `pulse`: seconds between two tests of the stream,
     /// `patience`: how long a test may take.
     init(all: Bool, from: Date? = nil, fullArguments: Bool, pulse: Double = 60, patience: Double = 10, emit: @escaping (Event, Bool) -> Void) {
-        self.all = all; self.emit = emit; self.pulse = pulse; self.patience = patience; backfill = from != nil; last = from ?? Date()
-        inspector = Inspector(fullArguments: fullArguments)
+        self.pulse = pulse; self.patience = patience; backfill = from != nil; last = from ?? Date()
+        let inspector = Inspector(fullArguments: fullArguments)
+        follower = Follower(all: all, capture: Inspector.capture, look: { inspector.event($0, captured: $1) }, lookAtBlock: { inspector.event($0) }, emit: emit)
         // Its own test lines, and nobody else's.
         arguments = ["stream", "--level", "info", "--style", "ndjson", "--predicate",
                      "(\(Correlator.predicate)) OR (processIdentifier == \(getpid()) AND subsystem == \"\(Self.subsystem)\")"]
@@ -106,6 +100,7 @@ final class Watcher {
                     if backfill || !first { skipUntil = last; skipEnd = DispatchTime.now().uptimeNanoseconds + 10_000_000_000 }
                     first = false
                 }
+                follower.correlator.isIncomplete = batch.lost > 0
                 for line in batch.lines {
                     guard let e = LogEntry(ndjson: line) else { continue }
                     if e.pid == getpid() { heard(e); continue }
@@ -113,7 +108,8 @@ final class Watcher {
                     if e.time <= skipUntil, DispatchTime.now().uptimeNanoseconds < skipEnd { continue }
                     take(e)
                 }
-                lock.lock(); lost += batch.lost + correlator.takeDropped(); lock.unlock()
+                if batch.lost > 0 { follower.missed(until: last) }
+                lock.lock(); lost += batch.lost + follower.correlator.takeDropped(); lock.unlock()
             } }
             p.waitUntilExit()
             let complaint = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -147,52 +143,13 @@ final class Watcher {
                 if e.time > end { take(e) }
             }
         } catch { return .withGap((error as? LogFailure)?.message ?? "\(error)") }
-        finishBackfill()
+        follower.finishBackfill(last)
         return found ? .withoutGap : .withGap("macOS had already dropped lines from before")
     }
 
     private func take(_ entry: LogEntry) {
         last = max(last, entry.time)
         if entry.isFromTCC, !entry.isShortLived { lastLasting = entry }
-        lines += 1
-        if lines % 500 == 0 { tidy(entry.time) }
-        if entry.isFromNetworkAgent {
-            if let b = correlator.ingestBlock(entry), b.bundleID != nil, shownBlocks.insert(ObjectIdentifier(b)).inserted {
-                var event = inspector.event(b)
-                event.count = nil // it has only just begun
-                emit(event, false)
-            }
-            return
-        }
-        guard let r = correlator.ingest(entry) else { return }
-        // First thing: a short-lived process may be gone a moment later.
-        if all || r.canPrompt, captured[r.serial] == nil, let line = Inspector.capture(r) { captured[r.serial] = line }
-        if let old = shown[r.serial] {
-            var new = old.adding(Event(r))
-            if old.attribution == .missing, case .proven = r.verdict { new = old.adding(inspector.event(r, captured: captured[r.serial])) }
-            if new != old { shown[r.serial] = new; emit(new, true) }
-        } else if r.kind == .prompt || ((all || r.kind == .maybe) && r.isFinished) {
-            show(r)
-        }
-    }
-
-    private func show(_ r: Request) {
-        let event = inspector.event(r, captured: captured[r.serial])
-        shown[r.serial] = event
-        emit(event, false)
-    }
-
-    /// Live, the line that proves a prompt always comes. Here it can be gone, and no line will follow.
-    private func finishBackfill() {
-        for r in correlator.requests where r.kind == .maybe && shown[r.serial] == nil && last.timeIntervalSince(r.time) > 5 { show(r) }
-    }
-
-    /// Prompts can wait for hours, silent checks are finished at once.
-    private func tidy(_ now: Date) {
-        correlator.forget(before: now.addingTimeInterval(-60), keep: { self.shown[$0.serial] != nil && now.timeIntervalSince($0.time) < 86400 && $0.result == nil })
-        shownBlocks.formIntersection(correlator.blocks.map { ObjectIdentifier($0) })
-        let alive = Set(correlator.requests.map(\.serial))
-        captured = captured.filter { alive.contains($0.key) }
-        shown = shown.filter { alive.contains($0.key) }
+        follower.take(entry)
     }
 }

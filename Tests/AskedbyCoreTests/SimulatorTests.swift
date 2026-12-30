@@ -16,23 +16,26 @@ private struct Played {
 
 @Suite struct Simulator {
     /// How requests share threads and activities. macOS 27.3.1 gave each of 3,213 requests its own. All else is worse than that.
-    enum Places: CaseIterable { case own, sharedOneAfterTheOther, sharedAtOnce, none }
+    enum Places: CaseIterable { case own, sharedOneAfterTheOther, sharedAtOnce, twoThreads, none }
 
     private static func play(_ places: Places, _ dice: inout Dice) -> [Played] {
         let services = ["kTCCServiceCamera", "kTCCServiceMicrophone", "kTCCServiceSystemPolicyDocumentsFolder"]
-        let isSameService = Bool.random(using: &dice), isSameApp = Bool.random(using: &dice), comesBack = Int.random(in: 0..<3, using: &dice) == 0
-        let automation = [0, 1, 3, 10].randomElement(using: &dice)!
+        // Half of the time as much as possible is the same: the app, the permission, the kind of request and the id.
+        let isTwin = Bool.random(using: &dice), kind = [Scene.Shape.viaDaemon, .direct].randomElement(using: &dice)!
+        let isSameService = isTwin || Bool.random(using: &dice), isSameApp = isTwin || Bool.random(using: &dice), comesBack = isTwin || Int.random(in: 0..<3, using: &dice) == 0
+        let automation = isTwin ? [0, 10].randomElement(using: &dice)! : [0, 1, 3, 10].randomElement(using: &dice)!
         var all: [Played] = [], now = 0.0, numbers: [Int32: Int] = [:]
         for n in 0..<Int.random(in: 2...5, using: &dice) {
             let isAutomation = Int.random(in: 0..<10, using: &dice) < automation
-            let shape = isAutomation ? .automation : [Scene.Shape.viaDaemon, .direct, .alone].randomElement(using: &dice)!
+            let shape = isAutomation ? .automation : isTwin ? kind : [Scene.Shape.viaDaemon, .direct, .alone].randomElement(using: &dice)!
             // With `comesBack`, a pid is another program's a while later, and tccd's clients count from 1 again.
-            let app = isSameApp && !comesBack ? 0 : n
+            let app = isSameApp ? 0 : n
             var it = Happened(scene: Scene(shape: shape, app: Party(identifier: "app\(app)", pid: comesBack ? 10 : Int32(10 + app), path: "/Applications/App\(app)"),
                                            tool: Party(identifier: "tool\(n)", pid: comesBack ? 20 : Int32(20 + n), path: "/usr/local/bin/tool\(n)")),
                               number: 0, service: isAutomation ? "kTCCServiceAppleEvents" : services[isSameService ? 0 : Int.random(in: 0..<3, using: &dice)], prompts: Bool.random(using: &dice), answer: nil)
             it.number = comesBack ? 1 : numbers[it.scene.client.pid, default: 0] + 1
             numbers[it.scene.client.pid] = it.number
+            it.isForged = Int.random(in: 0..<10, using: &dice) == 0
             it.isPreflight = !isAutomation && !it.prompts && Int.random(in: 0..<3, using: &dice) == 0
             it.answer = it.prompts ? [(2, 2), (0, 2), nil].randomElement(using: &dice)! : [(2, 2), (2, 4), (0, 5)].randomElement(using: &dice)!
             var texts = it.calls.map { $0.logged(mark: false) }, lines: [(time: Double, text: String)] = [], at = now
@@ -48,15 +51,15 @@ private struct Played {
             if it.prompts { at += [0.3, 4, 60].randomElement(using: &dice)! }
             for t in tail { lines.append((at, t)); at += 0.0005 }
             let place = places == .own ? UInt64(n + 1) : 1
-            all.append(Played(it: it, thread: place, activity: places == .none ? 0 : place, lines: lines))
-            now = (places == .sharedAtOnce ? now : at) + (comesBack ? [100, 5000] : [0.0002, 0.0012, 0.3, 4, 100]).randomElement(using: &dice)!
+            all.append(Played(it: it, thread: places == .twoThreads ? UInt64(n % 2 + 1) : place, activity: places == .none ? 0 : place, lines: lines))
+            now = (places == .sharedAtOnce || places == .twoThreads && Bool.random(using: &dice) ? now : at) + (comesBack ? [100, 5000] : [0.0002, 0.0012, 0.3, 4, 100]).randomElement(using: &dice)!
             if places == .own, Bool.random(using: &dice) { now = max(now - 1, all.last!.start + (comesBack ? 100 : 0.0007)) }
         }
         return all
     }
 
     /// What one reading of the log finds. `loss` of 10 lines are gone (1: a hole instead), and `isLate`: the short-lived ones too.
-    private static func read(_ all: [Played], loss: Int, isLate: Bool, isUntidy: Bool, _ dice: inout Dice) -> [Event] {
+    private static func read(_ all: [Played], loss: Int, isLate: Bool, isUntidy: Bool, isLive: Bool, _ dice: inout Dice) -> [Event] {
         var log = all.flatMap { p in p.lines.map { entry($0.text, at: $0.time, thread: p.thread, activity: p.activity) } }.sorted { $0.time < $1.time }
         if loss == 1, log.count > 4 {
             // A hole: everything from one line to another. It can leave just the answer of a request.
@@ -72,9 +75,16 @@ private struct Played {
                 log[i + 1] = LogEntry(time: b.time, process: a.process, pid: a.pid, thread: a.thread, activity: a.activity, message: a.message)
             }
         } }
-        let c = Correlator()
-        log.forEach { c.ingest($0) }
-        return c.requests.map { named($0) }
+        return find(log, isLive: isLive)
+    }
+
+    /// What is shown of these lines in the end: read from the log, or as they come in, the way the recorder does it.
+    private static func find(_ log: [LogEntry], isLive: Bool, _ c: Correlator = Correlator()) -> [Event] {
+        guard isLive else { log.forEach { c.ingest($0) }; return c.requests.map { named($0) } }
+        var list = EventList()
+        let f = Follower<Int>(all: false, correlator: c, capture: { _ in nil }, look: { r, _ in named(r) }, lookAtBlock: { Event($0, app: nil, candidates: nil) }) { e, _ in list.merge(e) }
+        log.forEach { f.take($0) }
+        return list.events
     }
 
     private static func throughTheHistory(_ events: [Event]) throws -> [Event] {
@@ -117,18 +127,18 @@ private struct Played {
     @Test(arguments: Places.allCases) func everythingShownIsTrueOfOneRequest(places: Places) throws {
         var dice = Dice(state: 11 + UInt64(Places.allCases.firstIndex(of: places)!)), count: [Substring: Int] = [:], bad: [String] = [], shown = 0, named = 0, prompts = 0, complete = 0
         for round in 0..<Fuzz.rounds * 2 {
-            let all = Self.play(places, &dice), loss = [0, 1, 3, 5, 8].randomElement(using: &dice)!, isUntidy = loss > 0 && Bool.random(using: &dice)
-            var seen = Self.read(all, loss: loss, isLate: false, isUntidy: isUntidy, &dice)
+            let all = Self.play(places, &dice), loss = [0, 1, 3, 5, 8].randomElement(using: &dice)!, isUntidy = loss > 0 && Bool.random(using: &dice), isLive = Bool.random(using: &dice)
+            var seen = Self.read(all, loss: loss, isLate: false, isUntidy: isUntidy, isLive: isLive, &dice)
             if loss == 0, places == .own {
                 // Nothing lost: every prompt is there, with its name and its answer.
-                for p in all where p.it.prompts {
+                for p in all where p.it.prompts && !p.it.isForged {
                     prompts += 1
-                    if seen.contains(where: { $0.kind == .prompt && $0.askedBy?.path == p.it.scene.asker.path && $0.answer?.value == p.it.answer?.value }) { complete += 1 }
+                    if seen.contains(where: { $0.kind == .prompt && $0.askedBy?.path == p.it.scene.asker.path && (p.it.scene.shape == .automation || $0.answer?.value == p.it.answer?.value) }) { complete += 1 }
                 }
             }
             // A second look at the same log finds more or less of it.
             var list = EventList(seen.compactMap { decode(Event.self, Data(json($0, pretty: false).utf8)) })
-            let again = Self.read(all, loss: [0, 1, 3, 8].randomElement(using: &dice)!, isLate: Bool.random(using: &dice), isUntidy: false, &dice)
+            let again = Self.read(all, loss: [0, 1, 3, 8].randomElement(using: &dice)!, isLate: Bool.random(using: &dice), isUntidy: false, isLive: isLive, &dice)
             again.forEach { list.merge($0) }
             seen += again + list.events
             // The same through the history file, with a clean-up in between.
@@ -136,19 +146,51 @@ private struct Played {
             for e in seen {
                 shown += 1; if e.askedBy != nil { named += 1 }
                 guard let what = Self.wrong(e, all) else { continue }
-                count[what, default: 0] += 1
-                // What no reader of the log can tell apart, because every line that would is lost. It takes two requests in one
-                // thread and activity, which was never seen. Counted, printed, limited below, and in the README:
-                // the answer to an Automation prompt has no id, and that answer or the whole prompt can be another one's;
-                // and of a second request with the same id only the answer is left.
-                if places == .sharedAtOnce && what == "prompt (Automation)" || [.sharedAtOnce, .sharedOneAfterTheOther].contains(places) && ["answer (Automation)", "answer (same id, thread and activity again)"].contains(what) { continue }
+                count[what + (isLive ? ", live" : ""), default: 0] += 1
+                // What no reader of the log can tell apart, because every line that would is lost: two Automation prompts at the same
+                // instant, and a second request with the same id of which only the answer is left. It takes two requests in one
+                // thread and activity, which was never seen. Counted, printed, limited below, and in the README.
+                if places == .sharedAtOnce && what == "prompt (Automation)" || ![.own, .none].contains(places) && what == "answer (same id, thread and activity again)" { continue }
                 if bad.count < 6 { bad.append("round \(round), \(loss) of 10 lost\(isUntidy ? ", untidy" : ""), wrong \(what): \(e.id) \(e.kind) \(e.service) by \(e.askedBy?.path ?? "-") \(e.answer?.text ?? "-") at \(e.time.timeIntervalSince1970 - 1_800_000_000)\n"
                     + all.map { "      \($0.it.id) \($0.it.scene.shape) \($0.it.service) \($0.it.scene.asker.path) prompts \($0.it.prompts) \($0.it.answer.map { "\($0)" } ?? "-") \($0.start)...\($0.end)" }.joined(separator: "\n")) }
             }
         }
         print("simulator, \(places): \(Fuzz.rounds * 2) rounds, \(shown) events, \(named) with a name, wrong: \(count.isEmpty ? "0" : count.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", "))")
         #expect(bad.isEmpty, "\(bad.joined(separator: "\n"))")
-        #expect(count.values.reduce(0, +) <= 4 + Fuzz.rounds / 400, "more than what cannot be told apart")
+        #expect(count.values.reduce(0, +) <= 4 + Fuzz.rounds / 1000, "more than what cannot be told apart")
         if places == .own { #expect(prompts > 0 && complete == prompts, "\(complete) of \(prompts) prompts are complete if no line is lost") }
+    }
+
+    /// Someone makes tccd log so much that `log stream` loses lines, and uses one activity for several requests meanwhile. The
+    /// limits are smaller here, so that a round is quick: 200 lines in a second are a flood, and 100 activities are remembered.
+    @Test(arguments: [5, 50, 75]) func aFloodGainsNothing(loss: Int) {
+        var dice = Dice(state: 77 + UInt64(loss)), count: [Substring: Int] = [:], bad: [String] = [], shown = 0, named = 0, wrongApps = 0, apps = 0
+        for round in 0..<Fuzz.rounds / 4 {
+            let all = Self.play(Places.allCases.randomElement(using: &dice)!, &dice)
+            var log = all.flatMap { p in p.lines.map { entry($0.text, at: $0.time, thread: p.thread, activity: p.activity) } }
+            // Anywhere in what happens, and so dense that 300 lines a second arrive although the rest is lost.
+            let begin = log.randomElement(using: &dice)!.time.timeIntervalSince1970 - 1_800_000_000 - Double.random(in: 0..<1, using: &dice), length = Double.random(in: 1..<3, using: &dice), step = 0.0033 * Double(100 - loss) / 100
+            for n in 0..<Int(length / step) {
+                let at = begin + Double(n) * step
+                if n % 8 == 0 {
+                    // Blocked traffic of several apps, on one thread, as macOS logs it.
+                    log.append(entry("Got local network blocked notification: pid: \(n + 2), uuid: U\(n), bundle_id: (null)", at: at, process: agent, activity: 0))
+                    log.append(entry(n % 16 == 0 ? "Found bundle ID: app\(n)" : "Failed to find bundle ID, ignoring", at: at + 0.0001, process: agent, activity: 0))
+                } else { log.append(entry("AttributionChain: x", at: at, thread: 9, activity: UInt64(n + 1000))) }
+            }
+            log.sort { $0.time < $1.time }
+            log.removeAll { let at = $0.time.timeIntervalSince1970 - 1_800_000_000; return at >= begin && at < begin + length && Int.random(in: 0..<100, using: &dice) < loss }
+            let c = Correlator(floodLimit: 200, activityLimit: 100)
+            for e in Self.find(log, isLive: Bool.random(using: &dice), c) where e.kind != .localNetwork {
+                shown += 1; if e.askedBy != nil { named += 1 }
+                guard let what = Self.wrong(e, all) else { continue }
+                count[what, default: 0] += 1
+                if bad.count < 6 { bad.append("round \(round), \(loss) of 100 lost from \(begin) for \(length), wrong \(what): \(e.id) \(e.kind) \(e.service) by \(e.askedBy?.path ?? "-") \(e.answer?.text ?? "-") at \(e.time.timeIntervalSince1970 - 1_800_000_000)\n"
+                    + all.map { "      \($0.it.id) \($0.it.scene.shape) \($0.it.service) \($0.it.scene.asker.path) prompts \($0.it.prompts) \($0.it.answer.map { "\($0)" } ?? "-") thread \($0.thread) \($0.start)...\($0.end)" }.joined(separator: "\n")) }
+            }
+            for b in c.blocks { if let id = b.bundleID { apps += 1; if b.uuid != "U" + id.dropFirst(3) { wrongApps += 1 } } }
+        }
+        print("flood, \(loss)% lost: \(Fuzz.rounds / 4) rounds, \(shown) events, \(named) with a name, wrong: \(count.isEmpty ? "0" : count.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")); \(apps) bundle ids, \(wrongApps) wrong")
+        #expect(bad.isEmpty && wrongApps == 0, "\(bad.joined(separator: "\n"))")
     }
 }

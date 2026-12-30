@@ -172,7 +172,7 @@ func hostileName(_ dice: inout Dice, _ scene: [Party]) -> String {
             let refused = Event(r), proven = named(try #require(feed(good).requests.first))
             #expect(proven.askedBy != nil && refused.id == proven.id)
             for e in [refused.adding(proven), proven.adding(refused)] {
-                #expect(e.askedBy == nil && e.blamed == nil && e.ancestry.isEmpty && e.attribution == .refused && !e.unreadable.isEmpty)
+                #expect(e.askedBy == nil && e.blamed == nil && e.ancestry.isEmpty && e.attribution == .refused && (!e.unreadable.isEmpty || lines == good + bad))
                 #expect(e.askedByNote?.hasPrefix("cannot tell") == true)
                 #expect(e.adding(proven).askedBy == nil)
             }

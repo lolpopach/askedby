@@ -172,7 +172,7 @@ func parseSubject(_ line: WholeLine) -> Parsed<Subject> {
 
 /// What macOS logged about one message. Grows line by line; a doubt never goes away.
 ///
-/// `tied`: the line has the id of the message. Lines without one count only while the request `isAlone`, see `Correlator`.
+/// `tied`: the line has the id of the message. Lines without one come here only if they can be from no other, see `Correlator`.
 struct Evidence {
     private(set) var doubt: String?
     /// Lines that raised a doubt, for the reader.
@@ -180,8 +180,8 @@ struct Evidence {
     /// nil if lines contradict each other.
     private(set) var service: String?
     private(set) var grantee: String?
-    /// No other request was ever in the same thread and activity, and the log has the beginning of this one.
-    var isAlone = false
+    /// From the line that says that there was a prompt.
+    var promptService: String?
     /// Another app is the object, and tccd also logs that app's own chain.
     var isAutomation: Bool { hasTiedService && service == "kTCCServiceAppleEvents" }
     private var chains: [(chain: Chain, tied: Bool)] = []
@@ -221,17 +221,13 @@ struct Evidence {
         return true
     }
 
-    /// Another request was in the same place. What came from lines without an id may be about that one.
-    mutating func leave() {
-        guard isAlone else { return }
-        var before = false
-        if case .proven = verdict { before = true }
-        isAlone = false
-        chains.removeAll { !$0.tied }
-        if !hasTiedSubject { subject = nil; grantee = nil }
-        if !hasTiedService { service = nil }
-        // A name that was already shown has to be taken back.
-        if before, case .missing = verdict { doubt = "the log lines of two requests cannot be told apart." }
+    /// Nothing counts any more but the prompt and its permission, if one single line says both.
+    mutating func refuse(_ why: String) {
+        doubt = doubt ?? why
+        service = servicesDiffer ? nil : promptService
+        servicesDiffer = servicesDiffer || service == nil
+        chains = []; subject = nil; grantee = nil; request = nil
+        hasTiedSubject = false; hasTiedService = false
     }
 
     /// `REQUEST_MSG`, a list of `key=value` lines. Text in it can hold line breaks and quotes, so a key that appears twice is no key.
@@ -253,8 +249,8 @@ struct Evidence {
         let new = (accessor: named.first, object: pid("indirect_object_token"))
         request = new
         let services = find("\n\tservice=\"", in: text)
-        if services.count > 1 { doubt(twoReadings, line) }
-        if let s = services.first { service(serviceName(string(text[(s + 11)...].prefix { $0 != 0x22 })), tied: true, line) }
+        if services.count > 1 { doubt(twoReadings, line); service = nil; servicesDiffer = true }
+        else if let s = services.first { service(serviceName(string(text[(s + 11)...].prefix { $0 != 0x22 })), tied: true, line) }
     }
 
     @discardableResult

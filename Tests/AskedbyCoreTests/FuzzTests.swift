@@ -32,13 +32,15 @@ struct Happened {
     var scene: Scene, number: Int, service: String, prompts: Bool, answer: (value: Int, reason: Int)?
     /// Asks for a stored answer only, and never shows anything.
     var isPreflight = false
+    /// Its identifier imitates the line with the permission.
+    var isForged = false
     var id: String { "\(scene.client.pid).\(number)" }
 
     var calls: [Call] {
         let chain = scene.chain, subject = scene.subject, indirect = scene.shape == .automation
         let keys = indirect ? "\tindirect_object_token={pid:\(scene.finder.pid), auid:501, euid:501}\n\ttarget_token={pid:\(scene.tool.pid), auid:501, euid:501}\n"
             : scene.shape == .viaDaemon ? "\tX={\n\t\tTCCD_MSG_CREDENTIAL_AUTHENTICATOR_AUDIT_TOKEN_KEY={pid:\(scene.tool.pid), auid:501, euid:501}\n\t}\n" : "\tpreflight=\(isPreflight)\n\ttarget_token={NULL}\n"
-        var c = [Call(.words("REQUEST_MSG: msgID="), .argument(id), .words(", msg="), .argument("{\n\tservice=\"\(service)\"\n\tfunction=\"TCCAccessRequest\"\n\(keys)\tTCCD_MSG_ID=\"\(id)\"\n}"))]
+        var c = [Call(.words("REQUEST_MSG: msgID="), .argument(id), .words(", msg="), .argument("{\n\(isForged ? "\ttarget_identifier=\"x\n\tservice=\"kTCCServiceCalendar\"\n\"\n" : "")\tservice=\"\(service)\"\n\tfunction=\"TCCAccessRequest\"\n\(keys)\tTCCD_MSG_ID=\"\(id)\"\n}"))]
         if indirect {
             c.append(Call(.words("AttributionChain: "), .argument("accessing=\(Scene.text(scene.finder)), requesting=\(Scene.text(scene.finder)),")))
             c.append(Call(.words("Handling access request: \(service):<private>:com.apple.finder, default_allow: 0, authValue: \(prompts ? 1 : 2),")))
