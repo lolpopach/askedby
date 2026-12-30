@@ -101,6 +101,7 @@ import Testing
         #expect(long.split(separator: "\n").allSatisfy { $0.replacingOccurrences(of: "\u{1B}[2m", with: "").replacingOccurrences(of: "\u{1B}[0m", with: "").count <= 80 })
         let word = String(repeating: "x", count: 30)
         #expect(wrap("    └ node " + word + " tail", to: 42) == ["    └ node " + word, "        tail"])
+        #expect(commandLine(["…", "a b"]) == "… 'a b'")
         #expect(wrap("short", to: 40) == ["short"] && wrap("", to: 40) == [""])
     }
 }

@@ -2,7 +2,7 @@
 """Turns a terminal transcript on stdin (with colours, commands start with "$ ") into an SVG on stdout."""
 import html, re, sys
 
-W, LINE, LEFT, TOP = 1020, 19, 20, 32
+W, LINE, LEFT, TOP = 680, 19, 20, 32
 lines = sys.stdin.read().rstrip("\n").split("\n")
 styles = {"1": 'class="b"', "2": 'class="d"'}
 rows = []

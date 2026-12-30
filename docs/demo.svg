@@ -1,30 +1,33 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 469" width="1020" height="469" role="img" aria-label="Terminal: askedby names sync-contacts, started by an npm postinstall script, as the process behind a Contacts prompt that macOS shows for Demo Terminal">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 526" width="680" height="526" role="img" aria-label="Terminal: askedby names sync-contacts, started by an npm postinstall script, as the process behind a Contacts prompt that macOS shows for Demo Terminal">
 <style>
 text { font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d6dae0; white-space: pre }
 .b { font-weight: 700; fill: #fff } .d { fill: #8b95a3 }
 </style>
 <rect width="100%" height="100%" rx="8" fill="#15181d"/>
 <text x="20" y="32" xml:space="preserve"><tspan class="d">$ </tspan><tspan class="b">askedby</tspan></text>
-<text x="20" y="51" xml:space="preserve"><tspan class="b">02:33:35, 19 min ago  Contacts</tspan></text>
+<text x="20" y="51" xml:space="preserve"><tspan class="b">02:33:35, 4 h ago  Contacts</tspan></text>
 <text x="20" y="70" xml:space="preserve"></text>
 <text x="20" y="89" xml:space="preserve"><tspan >  </tspan><tspan class="d">asked by      </tspan><tspan >  </tspan><tspan class="b">sync-contacts</tspan><tspan >, pid 26662 (already exited)</tspan></text>
 <text x="20" y="108" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >  /private/tmp/askedby-demo/shop/sync-contacts</tspan></text>
-<text x="20" y="127" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >  ad hoc signature: no author, and the permission is tied to this exact build</tspan></text>
+<text x="20" y="127" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >  ad hoc signature: no author, valid for this exact build only</tspan></text>
 <text x="20" y="146" xml:space="preserve"><tspan >  </tspan><tspan class="d">macOS blames  </tspan><tspan >  </tspan><tspan class="b">Demo Terminal</tspan><tspan >, pid 26649 (already exited)</tspan></text>
-<text x="20" y="165" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >  /private/tmp/askedby-demo/Demo Terminal.app/Contents/MacOS/Demo Terminal</tspan></text>
-<text x="20" y="184" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >  ad hoc signature: no author, and the permission is tied to this exact build</tspan></text>
-<text x="20" y="203" xml:space="preserve"><tspan >  </tspan><tspan class="d">started by    </tspan><tspan >  Demo Terminal</tspan><tspan class="d">  26649</tspan></text>
-<text x="20" y="222" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >  └ zsh -f -c &#x27;npm install --offline --no-audit --no-fund; true&#x27;</tspan><tspan class="d">  26651</tspan></text>
-<text x="20" y="241" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >    └ node (npm install)</tspan><tspan class="d">  26652</tspan></text>
-<text x="20" y="260" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >      └ node postinstall.js</tspan><tspan class="d">  26661</tspan></text>
-<text x="20" y="279" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >        └ sync-contacts --api-token=***</tspan><tspan class="d">  26662</tspan></text>
-<text x="20" y="298" xml:space="preserve"><tspan >  </tspan><tspan class="d">if allowed    </tspan><tspan >  Demo Terminal can read and change your contacts.</tspan></text>
-<text x="20" y="317" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >  So can every program that runs as part of Demo Terminal, not only sync-contacts.</tspan></text>
-<text x="20" y="336" xml:space="preserve"><tspan >  </tspan><tspan class="d">undo          </tspan><tspan >  System Settings &gt; Privacy &amp; Security &gt; Contacts</tspan></text>
-<text x="20" y="355" xml:space="preserve"><tspan >  </tspan><tspan class="d">answer        </tspan><tspan >  not recorded</tspan></text>
-<text x="20" y="374" xml:space="preserve"><tspan >  </tspan><tspan class="d">note          </tspan><tspan >  macOS held this prompt back, for example because the screen was locked.</tspan></text>
-<text x="20" y="393" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >  It may not have been visible.</tspan></text>
-<text x="20" y="412" xml:space="preserve"></text>
-<text x="20" y="431" xml:space="preserve"><tspan >There was no prompt in the last 5 minutes. These are the latest that were recorded.</tspan></text>
-<text x="20" y="450" xml:space="preserve"><tspan >Source: the history of the background recorder.</tspan></text>
+<text x="20" y="165" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >  /private/tmp/askedby-demo/Demo</tspan></text>
+<text x="20" y="184" xml:space="preserve"><tspan >                  Terminal.app/Contents/MacOS/Demo Terminal</tspan></text>
+<text x="20" y="203" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >  ad hoc signature: no author, valid for this exact build only</tspan></text>
+<text x="20" y="222" xml:space="preserve"><tspan >  </tspan><tspan class="d">started by    </tspan><tspan >  Demo Terminal</tspan><tspan class="d">  26649</tspan></text>
+<text x="20" y="241" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >  └ zsh …</tspan><tspan class="d">  26651</tspan></text>
+<text x="20" y="260" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >    └ node (npm install …)</tspan><tspan class="d">  26652</tspan></text>
+<text x="20" y="279" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >      └ node postinstall.js</tspan><tspan class="d">  26661</tspan></text>
+<text x="20" y="298" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >        └ sync-contacts …</tspan><tspan class="d">  26662</tspan></text>
+<text x="20" y="317" xml:space="preserve"><tspan >  </tspan><tspan class="d">if allowed    </tspan><tspan >  Demo Terminal can read and change your contacts.</tspan></text>
+<text x="20" y="336" xml:space="preserve"><tspan >  </tspan><tspan class="d">              </tspan><tspan >  So can every program that runs as part of Demo Terminal, not</tspan></text>
+<text x="20" y="355" xml:space="preserve"><tspan >                  only sync-contacts.</tspan></text>
+<text x="20" y="374" xml:space="preserve"><tspan >  </tspan><tspan class="d">undo          </tspan><tspan >  System Settings &gt; Privacy &amp; Security &gt; Contacts</tspan></text>
+<text x="20" y="393" xml:space="preserve"><tspan >  </tspan><tspan class="d">answer        </tspan><tspan >  not recorded</tspan></text>
+<text x="20" y="412" xml:space="preserve"><tspan >  </tspan><tspan class="d">note          </tspan><tspan >  macOS held this prompt back, for example because the screen</tspan></text>
+<text x="20" y="431" xml:space="preserve"><tspan >                  was locked. It may not have been visible.</tspan></text>
+<text x="20" y="450" xml:space="preserve"></text>
+<text x="20" y="469" xml:space="preserve"><tspan >There was no prompt in the last 5 minutes. These are the latest that were</tspan></text>
+<text x="20" y="488" xml:space="preserve"><tspan >recorded.</tspan></text>
+<text x="20" y="507" xml:space="preserve"><tspan >Source: the history of the background recorder and the system log.</tspan></text>
 </svg>

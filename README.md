@@ -1,29 +1,31 @@
 # askedby
 
-macOS says "Terminal wants to access files in your Documents folder". `askedby` tells you which process really asked, what started it, and what Allow would mean.
+*Terminal asked for your contacts. It was `sync-contacts`, started by an npm postinstall script.*
+
+macOS tells you the first sentence. `askedby` tells you the second, and what Allow would mean.
 
 ![askedby explains a prompt from earlier: sync-contacts, started by an npm postinstall script, asked; macOS blames Demo Terminal](docs/demo.svg)
 
-*A real prompt on macOS 27.3.1, caused by an npm postinstall script inside a throwaway app made for this test. By then the system log had nothing left about it.*
+*A real prompt on macOS 27.3.1, caused by an npm postinstall script inside a throwaway app made for this test. By then the system log had nothing left about it. Shown here by the current version.*
 
 macOS puts the name of the responsible app in the prompt: your terminal, your editor, your agent app. The process that caused it can be five levels below, and Allow goes to the whole app, not to that process.
 
 ## Install
 
-macOS 13 or later, an administrator account, no other requirements. Only macOS 27.3.1 on Apple silicon has been tested.
+macOS 13 or later and an administrator account. Only macOS 27.3.1 on Apple silicon has been tested, built with Swift 6.4. The tests use Swift Testing and need Swift 6 or later.
 
 ```sh
 git clone https://github.com/lolpopach/askedby && cd askedby
 swift build -c release --product askedby     # needs only the Command Line Tools
 mkdir -p ~/.local/bin && install -m 755 .build/release/askedby ~/.local/bin/
-askedby on
+~/.local/bin/askedby on
 ```
 
-Any folder in your `PATH` will do. The recorder runs the program from where it is. To upgrade, use `install` again, not `cp`: macOS can kill a running program whose file is overwritten.
+`~/.local/bin` is often not in the `PATH`. To type only `askedby`, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` and open a new terminal, or install to a folder that is in your `PATH` already. The recorder runs the program from where it is. To upgrade, use `install` again, not `cp`: macOS can kill a running program whose file is overwritten.
 
 `scripts/test.sh` runs the tests.
 
-Prebuilt universal binary, checked against its SHA-256, into `~/.local/bin` without sudo:
+Prebuilt universal binary, into `~/.local/bin` without sudo. The script compares a SHA-256 from the same release: that finds a damaged download, not a forged one.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/lolpopach/askedby/main/scripts/install.sh | bash
@@ -54,13 +56,17 @@ askedby off --delete-history    # stop it and remove everything `on` created
 
 Without the recorder, `askedby` reads the system log and works only right after a prompt. To follow prompts in a terminal instead, use `askedby watch`.
 
-Also: `askedby --last 1d` looks further back, `--all` includes the silent checks that never show anything (they are not recorded), `askedby permissions` lists what it can explain, and `--json` is described in [docs/json.md](docs/json.md). Exit status: 0 found, 1 nothing found, 2 wrong usage, 3 log not readable, 4 a prompt was logged in a form it cannot read, 5 the recorder or its history could not be used.
+Also: `askedby --last 1d` looks further back, `--all` includes the silent checks that never show anything (they are not recorded), `askedby permissions` lists what it can explain, and `--json` is described in [docs/json.md](docs/json.md). Exit status: 0 found, 1 nothing found, 2 wrong usage, 3 log not readable, 4 a prompt was logged but nobody can be named for certain, 5 the recorder or its history could not be used.
 
 ## How it works
 
 `tccd`, the daemon behind these prompts, writes to the system log who is *responsible* for a request, who was *accessing* the data and who was *requesting* the check. `askedby` runs `/usr/bin/log`, joins the lines that belong together, and then asks the kernel for the parents and command lines of that process, and the Security framework for its signature.
 
-It needs no sudo and no permission of its own. It changes no permission, answers no prompt and has no network code. Values in command lines that look like secrets are masked before they are shown or written.
+**It names a process only when the log lines of that very request prove it.** Paths and code signing identifiers are free text, so a program can put a fake process into its own path, and macOS cuts long lines. If a line is cut, contains something twice or disagrees with another line, `askedby` says "cannot tell", and nothing that comes later changes that. While the process is alive, its path is compared with the kernel's, and the signature is that of the running program, not of the file at its path. If it has exited, the output says so.
+
+It needs no sudo and no permission of its own. It changes no permission, answers no prompt and has no network code.
+
+**Command lines can hold secrets.** The history and JSON keep only the program, the script and known subcommands: `npm install …`. Your terminal shows whole command lines, with values that look like secrets masked. `--full-arguments` keeps those in the history too.
 
 Only `askedby on` writes files:
 
@@ -69,32 +75,32 @@ Only `askedby on` writes files:
 | `~/Library/LaunchAgents/io.github.lolpopach.askedby.plist` | tells macOS to run `askedby record` when you log in |
 | `~/Library/Application Support/askedby/` | the history, a lock and a small state file. Only you can read the folder. The history keeps 30 days and at most 2 MB |
 
-The recorder stops when the program is moved or deleted, and starts again when it is back; after an upgrade it restarts by itself within about a minute. If you delete `askedby` before you ran `askedby off`, delete those two by hand and log out.
+The recorder stops when the program is moved or deleted, and starts again when it is back; after an upgrade it restarts by itself within about a minute. Once a minute it writes a test line to the log and starts a new `log stream` if the line does not come back. If you delete `askedby` before you ran `askedby off`, delete those two by hand and log out.
 
 ## Limits
 
-- **What happened before `askedby on` is mostly lost.** On the test Mac the log line that proves a prompt was gone after 14 seconds to 3 minutes, related lines after 5 to 11 minutes. Other Macs may keep them longer. `askedby` says which source it used and how far back it reached, and says "possible prompt" when the proof is missing.
-- **The history describes the moment of the prompt.** The signature is the one the file had then. The answer is missing if you gave it while the recorder was not running.
+- **What happened before `askedby on` is mostly lost.** On the test Mac the log line that proves a prompt was gone after 5 seconds to 3 minutes, related lines after 5 to 11 minutes. Other Macs may keep them longer. `askedby` says which source it used and how far back it reached, and says "possible prompt" when the proof is missing.
+- **"Recording since" does not mean "nothing missed".** `log stream` can drop lines without saying so: in a test with 60,000 lines at once, 15,000 arrived and no loss was reported. The test line once a minute finds a stream that hangs, not a single lost line. A program that floods macOS with real requests can hide one; `askedby` counts what it had to skip itself and says so.
+- **The history describes the moment of the prompt.** The answer is missing if you gave it while the recorder was not running.
 - **No notification.** macOS offers notifications only to app bundles; for a plain command they would have to carry another program's name.
-- **Local Network prompts name only the app.** macOS logs neither the process that sent the traffic nor whether a prompt was shown. `askedby` says so, and lists the programs that ran as part of the app at that moment as candidates.
+- **Local Network prompts name only the app.** macOS logs neither the process that sent the traffic nor whether a prompt was shown. `askedby` says so, and lists the names of the programs that ran as part of the app at that moment. Programs started from Terminal or over SSH and programs of root are left out, because macOS lets those use the local network [without asking](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
 - **One prompt at a time.** While a prompt waits, for example behind a locked screen, macOS does not log a second process that asks for the same permission.
 - **Logged is not always visible.** macOS can hold a prompt back. `askedby` reports that when it is logged.
 - **A process writes its own command line.** The path comes from the kernel and can be trusted, the arguments cannot. Masking secrets is best effort.
-- **File names can imitate the log format.** If a line can be read in two ways, `askedby` prints it and names nobody.
+- **Long paths are not explained.** macOS cuts a log line after about 1,000 bytes. If the paths and names of the processes involved do not fit, `askedby` names nobody.
+- **A signature says who, not whether it is safe.** For `node`, `python3` or `zsh` it covers the interpreter and says nothing about the script.
+- **Automation can mean much more than its name.** Allow for Terminal, iTerm2 or Script Editor lets a program run commands with that app's permissions, and Finder [has access to all files](https://attack.mitre.org/techniques/T1548/006/). `askedby` says so for these apps and System Events, not for others with similar powers.
+- **Settings pages have the names of macOS 27.** On other versions `askedby` adds that yours may differ.
 - **The log format is not documented by Apple** and may change. Then `askedby` prints the raw line; `askedby report` prints an anonymised snippet for a bug report. It sends nothing.
 - Prompts for passwords, the keychain, location and notifications do not go through `tccd` and are not covered.
 
 ## Cost
 
-Measured on Apple silicon with macOS 27.3.1, on an idle Mac with the screen locked and no new prompt. Expect more while you work:
-
-| | |
-|---|---|
-| Recorder, 13 minutes with the LaunchAgent running | 0.36 s of CPU time, 5.8 MB, 28 wakeups |
-| Its `log stream`, same time | 0.35 s of CPU time, 3.5 MB |
+COSTTABLE
 | macOS' own `diagnosticd`, extra while a stream is open | about 0.02 to 0.05 s of CPU time per minute |
 | `askedby`, answered from the history | 0.07 s |
-| `askedby`, reading the system log | 1.0 to 1.5 s, almost all of it `/usr/bin/log` |
+| `askedby`, reading the last 5 minutes of the log | 1.0 to 1.8 s, almost all of it `/usr/bin/log` |
+| `askedby --last 1d`, reading the log | 22 s |
 | One recorded prompt | 1.5 to 3 kB |
 
 `askedby status --json` shows the first two on your Mac, `time askedby` the others.
@@ -102,12 +108,12 @@ Measured on Apple silicon with macOS 27.3.1, on an idle Mac with the screen lock
 ## Compared with
 
 - **[whoRU](https://github.com/yairixStudio/whoRU)**, a menu bar app, shows a panel next to the prompt. It checks whether the dialog is genuine and whether the app is what it claims to be, with optional AI analysis. That goes further than `askedby` on trust. It examines the responsible app; as of version 0.3.0 it does not name the child process. It needs the Accessibility permission.
-- **[permtrace](https://github.com/00xmorty/permtrace)** counts permission requests per app from the same log. Better for "what is asked how often". No process ancestry, no live mode.
-- **`eslogger tcc_modify`** comes with macOS and reports from Endpoint Security when a permission changes, with the process behind it. A better source for security monitoring. Needs root and Full Disk Access.
+- **[permtrace](https://github.com/00xmorty/permtrace)** counts permission requests per app from the same log. It reads the identifier and path of the accessing process too. Better for "what is asked how often". No process ancestry, no live mode.
+- **`eslogger tcc_modify`** comes with macOS 15.4 and later and reports from Endpoint Security when a permission changes, with the process behind it. A better source for security monitoring. Needs root and Full Disk Access.
 - **[Kronos](https://github.com/PhorionTech/Kronos)** is an app with a system extension that records permission use and can revoke permissions after a time. Needs Full Disk Access; its last release is from 2023.
 - **[WhoAsked](https://github.com/0xPerseus/whoasked)** has the same aim and a wider plan: a system extension that can also block access. As of December 2026 its source and downloads are not public, so it could not be compared.
 
-If you know another tool that names the process, please open an issue.
+If you know a tool that belongs here, please open an issue.
 
 ## Contributing
 

@@ -173,7 +173,7 @@ private func maskPatterns(_ arg: String) -> String {
 public func commandLine(_ args: [String], limit: Int = 160) -> String {
     let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./-_*~")
     let text = args.map { arg in
-        !arg.isEmpty && arg.unicodeScalars.allSatisfy(safe.contains) ? arg : "'" + arg.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        arg == "…" || !arg.isEmpty && arg.unicodeScalars.allSatisfy(safe.contains) ? arg : "'" + arg.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }.joined(separator: " ")
     return text.count > limit ? text.prefix(limit - 1) + "…" : text
 }

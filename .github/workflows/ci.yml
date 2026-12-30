@@ -17,9 +17,7 @@ jobs:
           ASKEDBY_BASE_URL="file://$PWD/dist" PREFIX="$RUNNER_TEMP/w" scripts/install.sh
           w="$RUNNER_TEMP/w/bin/askedby"
           "$w" permissions | grep -q "Documents folder"
-          status=0; "$w" --json > out.json || status=$?
-          test "$status" -le 1   # 0: prompts found, 1: none
-          python3 -c 'import json; assert json.load(open("out.json"))["schema"] == 1'
+          scripts/check-live.sh "$w"
           status=0; "$w" status || status=$?
           test "$status" -eq 1   # no recorder installed
           "$w" off | grep -q "not installed"

@@ -4,10 +4,19 @@ Please report problems privately through "Report a vulnerability" on the Securit
 
 What counts as a vulnerability here:
 
-- A program can make `askedby` name another process than the one that asked.
+- A program can make `askedby` name another process than the one that asked, by its path, its identifier, its timing or the number of its requests. Naming nobody is not a vulnerability.
 - Text from another program reaches the terminal as control characters.
-- A secret from a command line is printed although it has a common form. Masking is best effort, but known forms should be covered.
+- An argument other than the script or a known subcommand reaches the history or JSON without `--full-arguments`.
+- A secret of a common form is shown on the screen. Masking is best effort, but known forms should be covered.
 - `askedby report` prints a name or path.
 - The history can be read by another user, a link in its folder makes `askedby` write somewhere else, or `askedby off` deletes a file it did not create.
 
-`askedby` runs without privileges and has no network code. It starts only `/usr/bin/log`, and `/bin/launchctl` for `on`, `off` and `status`. Only `askedby on` leads to files being written: the LaunchAgent and the history, both listed in the README. The history holds names, paths and command lines of processes that caused a prompt. Programs that run as your user can read it, as they can read your other files. It explains prompts; it does not detect malware.
+`askedby` runs without privileges and has no network code. It starts only `/usr/bin/log`, and `/bin/launchctl` for `on`, `off` and `status`. Only `askedby on` leads to files being written: the LaunchAgent and the history, both listed in the README.
+
+## What it does not protect against
+
+- **Programs that already run as you.** They can read and change the history, stop the recorder, or replace the `askedby` program if it lies in a folder you can write to, and launchd then starts the replacement at the next login. They could do the same without `askedby`, by adding a LaunchAgent of their own, so the recorder gives them nothing new. It should not make it easier either: `askedby on` refuses a program file that belongs to someone else or that other users can change, and a LaunchAgents folder that is a link. For more, install to a folder that only root can write to.
+- **Lost log lines.** macOS can drop lines without saying so, for example when a program floods it with requests. See the limits in the README.
+- **A forged release.** The checksum that `install.sh` compares comes from the same place as the download. Build from source if that matters to you.
+
+It explains prompts; it does not detect malware.

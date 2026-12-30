@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^let version = "\(.*\)"$/\1/p' Sources/askedby/main.swift)
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "No usable version in Sources/askedby/main.swift: '$version'" >&2; exit 1; }
 name="askedby-$version-macos-universal"
 rm -rf dist && mkdir -p "dist/$name"
 

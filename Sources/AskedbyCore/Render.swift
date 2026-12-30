@@ -37,7 +37,7 @@ public struct Renderer {
     private func command(_ step: Event.Step) -> String { rawCommand(step) + (lookAlikes(in: step.name).map { " [careful: \($0)]" } ?? "") }
 
     private func rawCommand(_ step: Event.Step) -> String {
-        guard let args = step.command, let title = args.first else { return printable(step.name) }
+        guard let args = step.command, let title = args.first, args.count > 1 || title != step.name else { return printable(step.name) }
         // npm and others replace their command line with one title and leave the rest empty.
         if args.dropFirst().allSatisfy(\.isEmpty), title.contains(" "), !title.hasPrefix("/") {
             return printable("\(step.name) (\(title))")
