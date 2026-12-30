@@ -30,19 +30,22 @@ public struct LogEntry: Sendable {
 
     /// Any program can write to the log under Apple's subsystem names, so the sender's path decides.
     public var isFromTCC: Bool {
-        process.hasPrefix("/System/Library/PrivateFrameworks/TCC.framework/") && process.hasSuffix("/tccd")
+        process.hasPrefix(Self.tccFolder) && process.hasSuffix("/tccd")
     }
-    public var isFromNetworkAgent: Bool { process == "/usr/libexec/UserEventAgent" }
+    public var isFromNetworkAgent: Bool { process == Self.networkAgent }
+    /// These lines prove a prompt, and macOS drops them before all others.
+    public var isShortLived: Bool { isFromTCC && message.hasPrefix("AUTHREQ_") }
+    static let tccFolder = "/System/Library/PrivateFrameworks/TCC.framework/", networkAgent = "/usr/libexec/UserEventAgent"
 
     /// "2026-12-30 01:11:45.523000+0700". By hand because DateFormatter drops the microseconds,
     /// which are needed to tell a process from a later one with the same pid.
     static func parse(_ s: String) -> Date? {
-        let n = s.split(whereSeparator: { !$0.isNumber }).map(String.init)
-        guard n.count == 8, let sign = s.last(where: { $0 == "+" || $0 == "-" }), n[7].count == 4,
+        let n = s.split(whereSeparator: { !$0.isASCII || !$0.isNumber }).map(String.init), whole = n.compactMap { Int32($0) }
+        guard n.count == 8, whole.count == 8, let sign = s.last(where: { $0 == "+" || $0 == "-" }), n[7].count == 4,
               let zone = Int(n[7]), let fraction = Double("0." + n[6]) else { return nil }
         var t = tm()
-        t.tm_year = Int32(n[0])! - 1900; t.tm_mon = Int32(n[1])! - 1; t.tm_mday = Int32(n[2])!
-        t.tm_hour = Int32(n[3])!; t.tm_min = Int32(n[4])!; t.tm_sec = Int32(n[5])!
+        t.tm_year = whole[0] &- 1900; t.tm_mon = whole[1] &- 1; t.tm_mday = whole[2]
+        t.tm_hour = whole[3]; t.tm_min = whole[4]; t.tm_sec = whole[5]
         let offset = (zone / 100 * 60 + zone % 100) * 60 * (sign == "-" ? -1 : 1)
         return Date(timeIntervalSince1970: Double(timegm(&t) - offset) + fraction)
     }

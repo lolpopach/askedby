@@ -42,38 +42,67 @@ enum Agent {
         return URL(fileURLWithPath: String(cString: buffer)).path
     }
 
-    static func on() throws -> String {
-        guard getuid() != 0 else { throw AgentFailure(message: "run this without sudo. The recorder works for one user, without extra rights.") }
-        guard LogTool.isAdmin else { throw AgentFailure(message: "macOS lets only administrators read the system log, and this account is not one.") }
-        _ = try History.open(create: true) // says what is wrong before anything else is created
-        let program = executable
-        try unload()
-        let content: [String: Any] = [
+    /// What launchd gets to read.
+    static func content(program: String, fullArguments: Bool) -> [String: Any] {
+        [
             "Label": label,
-            "ProgramArguments": [program, "record"],
+            "ProgramArguments": [program, "record"] + (fullArguments ? ["--full-arguments"] : []),
             "RunAtLoad": true,
             // Exit status 0 ends it. If the file is missing, launchd waits for it instead of trying again and again.
             "KeepAlive": ["SuccessfulExit": false],
             "ThrottleInterval": 30,
         ]
-        let data = try PropertyListSerialization.data(fromPropertyList: content, format: .xml, options: 0)
+    }
+
+    /// Why launchd should not be told to run this file at every login.
+    static func objection(to program: String) -> String? {
+        var info = stat()
+        guard stat(program, &info) == 0 else { return "\(program) cannot be read." }
+        if info.st_uid != 0 && info.st_uid != getuid() { return "\(program) belongs to another user, who could replace it." }
+        if info.st_mode & 0o022 != 0 { return "other users can change \(program). Try chmod go-w." }
+        return nil
+    }
+
+    /// A place that is emptied by macOS or by the next build.
+    static func isTemporary(_ program: String) -> Bool {
+        ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"].contains(where: program.hasPrefix) || program.contains("/.build/")
+    }
+
+    enum Started { case listening, stillStarting }
+
+    static func on(fullArguments: Bool, progress: (String) -> Void) throws -> (program: String, Started) {
+        guard getuid() != 0 else { throw AgentFailure(message: "run this without sudo. The recorder works for one user, without extra rights.") }
+        guard LogTool.isAdmin else { throw AgentFailure(message: "macOS lets only administrators read the system log, and this account is not one.") }
+        let program = executable
+        if let why = objection(to: program) { throw AgentFailure(message: printable(why)) }
+        var info = stat()
+        if lstat(folder, &info) == 0, info.st_mode & S_IFMT != S_IFDIR { throw AgentFailure(message: "\(folder) is not a folder but a link or a file, so askedby does not write there.") }
+        _ = try History.open(create: true) // says what is wrong before anything else is created
+        try unload()
+        let data = try PropertyListSerialization.data(fromPropertyList: content(program: program, fullArguments: fullArguments), format: .xml, options: 0)
         do {
             try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             // Written next to it and renamed, so a link at this path is replaced and not followed.
             try data.write(to: URL(fileURLWithPath: plist), options: .atomic)
         } catch { throw AgentFailure(message: "could not write \(plist): \(error.localizedDescription)") }
 
-        let start = Date()
+        progress("starting the recorder ...")
+        let start = Date(), begin = DispatchTime.now().uptimeNanoseconds
         let loaded = try launchctl("bootstrap", domain, plist)
         guard loaded.status == 0 else {
             _ = try? off(deleteHistory: false)
             throw AgentFailure(message: "launchd did not accept the agent: \(printable(loaded.output)). Nothing was left installed.")
         }
         // Do not claim success before the recorder reads the log.
-        while Date().timeIntervalSince(start) < 20 {
-            if let h = try? History.open(), h.recorder != nil, let since = h.state?.recordingSince, since > start { return program }
+        var isRunning = false
+        while DispatchTime.now().uptimeNanoseconds - begin < 30_000_000_000 {
+            let h = try? History.open()
+            isRunning = h?.recorder != nil
+            if isRunning, let since = h?.state?.recordingSince, since > start { return (program, .listening) }
             usleep(100_000)
         }
+        // A slow Mac is no reason to take it away again.
+        if isRunning, (try? History.open())?.state?.error == nil { return (program, .stillStarting) }
         let why = (try? History.open())?.state?.error
         _ = try? off(deleteHistory: false)
         throw AgentFailure(message: "the recorder did not start\(why.map { ": " + printable($0) } ?? ""). It was removed again.")
@@ -144,6 +173,8 @@ struct Status: Codable {
     var programExists: Bool?
     var recorderVersion: String?
     var recordingSince: Date?
+    var checkedAt: Date?
+    var dropped: Int
     var error: String?
     var processes: [Usage]
     var records: Int
@@ -159,6 +190,8 @@ struct Status: Codable {
         programExists = program.map { access($0, X_OK) == 0 }
         recorderVersion = running ? state?.version : nil
         recordingSince = running ? state?.recordingSince : nil
+        checkedAt = running ? state?.checkedAt : nil
+        dropped = running ? state?.dropped ?? 0 : 0
         error = state?.error
         processes = pid.map(Usage.family) ?? []
         records = events.count
@@ -170,7 +203,11 @@ struct Status: Codable {
     func text(_ r: Renderer, now: Date) -> String {
         var rows: [(String, String)] = []
         if running {
-            rows.append(("recorder", recordingSince.map { "running, nothing missed since \(r.ago($0, now))" } ?? "running, but not reading the log"))
+            rows.append(("recorder", recordingSince.map { "recording since \(r.ago($0, now))" } ?? "running, but not reading the log"))
+            if recordingSince != nil {
+                rows.append(("last test", checkedAt.map { "a test line came back from the log at \(r.ago($0, now))" + (now.timeIntervalSince($0) > 90 ? ". That is too long ago: prompts may be missing" : "") } ?? "not yet"))
+            }
+            if dropped > 0 { rows.append(("skipped", "\(dropped) log lines or requests, because there were too many at once")) }
             for p in processes {
                 rows.append((p.pid == processes[0].pid ? "cost" : "", String(format: "%.2f s CPU, %.1f MB memory, pid %d", p.cpuSeconds, Double(p.memoryBytes) / 1e6, p.pid) + (p.pid == processes[0].pid ? "" : " (log stream)")))
             }
@@ -184,6 +221,6 @@ struct Status: Codable {
             rows.append(("history", "\(records) prompt\(records == 1 ? "" : "s"), \(historyBytes) bytes" + (oldestRecord.map { ", oldest \(r.ago($0, now))" } ?? "")))
             rows.append(("", r.short(historyPath)))
         }
-        return rows.map { "  " + $0.0.padding(toLength: 12, withPad: " ", startingAt: 0) + $0.1 + "\n" }.joined()
+        return rows.map { r.table($0.0, [$0.1], column: 16) }.joined()
     }
 }

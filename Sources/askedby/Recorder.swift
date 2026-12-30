@@ -15,7 +15,7 @@ let home: String = realpath(NSHomeDirectory(), nil).map { defer { free($0) }; re
 enum Recorder {
     static let interval = 60.0
 
-    static func run() throws -> Never {
+    static func run(fullArguments: Bool) throws -> Never {
         guard let history = try History.open(create: true) else { fail(1, "cannot open the history.") }
         // The recorder before this one may still be on its way out.
         var tries = 0
@@ -24,56 +24,84 @@ enum Recorder {
             if tries > 20 { warn("a recorder is already running."); exit(0) }
             usleep(250_000)
         }
+        // What the last recorder saw says nothing about now.
+        var state = RecorderState(version: version)
         guard LogTool.isAdmin else {
-            try history.save(RecorderState(version: version, recordingSince: nil, error: "macOS lets only administrators read the system log."))
+            state.error = "macOS lets only administrators read the system log."
+            try history.save(state)
             exit(0)
         }
-        // What the last recorder saw says nothing about now.
-        var state = RecorderState(version: version, recordingSince: nil, error: nil)
         try history.save(state)
-        var streamProblem: String?
+        var since: Date?, streamProblem: String?, watcher: Watcher?
         let access = NSLock()
         func guarded(_ body: () throws -> Void) {
             access.lock(); defer { access.unlock() }
             do { try body() } catch {
+                // Someone deleted or replaced the folder: another recorder could be writing. A new one starts over.
+                if !history.holdsLock { watcher?.stop(); exit(75) }
                 state.error = (error as? HistoryError)?.message ?? "\(error)"
                 // An event may be lost, so do not claim otherwise.
-                if state.recordingSince != nil { state.recordingSince = Date() }
+                since = since.map { _ in Date() }
+                if state.recordingSince != nil { state.recordingSince = since }
                 try? history.save(state)
             }
         }
-        guarded { try history.tidy() }
-        var known = try history.events()
+        // Does not delete by age yet: right after a start the clock may still be wrong.
+        guarded { try history.tidy(dropOld: false) }
+        var known = EventList(try history.events())
         // The line that proves a prompt never lived longer than minutes here.
-        let w = Watcher(all: false, from: Date().addingTimeInterval(-900)) { event, _ in
+        let w = Watcher(all: false, from: Date().addingTimeInterval(-900), fullArguments: fullArguments) { event, _ in
             guarded {
-                known.removeAll { event.time.timeIntervalSince($0.time) > 2 * 86400 }
+                known.keep(last: 2000)
                 if let news = known.merge(event) { try history.append(news) }
             }
         }
+        watcher = w
         let signals = onSignal { w.stop(); exit(0) }
 
         let binary = fingerprint
-        var slept = asleep, tidied = Date()
+        var clock = Clock(), nextTidy = 3600.0
         let timer = DispatchSource.makeTimerSource(queue: .global())
         timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .seconds(10))
         timer.setEventHandler {
             // Upgraded, moved or deleted. launchd starts the new one, or waits without retrying until the file is back.
             // The same if someone deleted the history folder: a new recorder makes a new one.
             if fingerprint != binary || !history.holdsLock { w.stop(); exit(75) }
-            // After sleep, do not trust the old stream.
-            if asleep - slept > 30 { slept = asleep; w.restart() }
-            if Date().timeIntervalSince(tidied) > 86400 { tidied = Date(); guarded { try history.tidy() } }
+            if clock.elapsed > nextTidy {
+                // Never delete by a clock that jumped.
+                let isSteady = clock.isSteady
+                clock = Clock(); nextTidy = 86400
+                guarded { try history.tidy(dropOld: isSteady) }
+            }
         }
         timer.resume()
         try withExtendedLifetime((signals, timer)) {
-            try w.run(attached: { since in guarded {
+            try w.run(attached: { how in guarded {
+                          switch how {
+                          case .new: since = Date()
+                          case .withoutGap: break
+                          case .withGap(let why):
+                              since = Date()
+                              streamProblem = "prompts from before \(Renderer(color: false, home: "").clock(since!)) may be missing, because `log stream` had to be restarted: \(why)"
+                          }
                           state.recordingSince = since
-                          if state.error == streamProblem { state.error = nil }
+                          if state.error == nil || state.error!.hasPrefix("`log stream` ended") { state.error = nil }
+                          if case .withGap = how { state.error = streamProblem }
                           try history.save(state)
                       } },
-                      ended: { why in guarded { state.recordingSince = nil; streamProblem = why; state.error = why; try history.save(state) } })
+                      checked: { guarded { state.checkedAt = Date(); state.dropped = w.dropped == 0 ? nil : w.dropped; try history.save(state) } },
+                      ended: { why in guarded { state.recordingSince = nil; state.error = why; try history.save(state) } })
         }
+        exit(0)
+    }
+
+    /// Compares the clock on the wall with the one that nobody can set.
+    struct Clock {
+        private let wall = Date(), steady = Self.now
+        /// Seconds since boot, also those asleep.
+        private static var now: Double { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1e9 }
+        var elapsed: Double { Self.now - steady }
+        var isSteady: Bool { abs(Date().timeIntervalSince(wall) - elapsed) < 300 }
     }
 
     /// Identity of the file that launchd starts, looked up again through any link.
@@ -81,10 +109,5 @@ enum Recorder {
         var info = stat()
         guard stat(CommandLine.arguments[0], &info) == 0 else { return nil }
         return [Int(info.st_dev), Int(info.st_ino), Int(info.st_size), info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec]
-    }
-
-    /// Seconds spent asleep since boot: only one of the two clocks runs then.
-    private static var asleep: Double {
-        (Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) - Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))) / 1e9
     }
 }

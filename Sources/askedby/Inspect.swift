@@ -3,73 +3,74 @@ import AskedbyCore
 
 /// Adds what the machine knows (live processes, signatures) to what the log says.
 struct Inspector {
-    private var signatures: [String: String] = [:]
+    private let signatures = Signatures()
+    /// Show every argument, with likely secrets masked, instead of the short form.
+    let fullArguments: Bool
 
-    private mutating func process(_ pid: Int32, _ path: String, _ identifier: String?, _ live: Proc?) -> Event.Process {
-        let signed = signatures[path] ?? signature(of: path)
-        signatures[path] = signed
-        return Event.Process(name: displayName(path), pid: pid, path: path, identifier: identifier, running: live != nil, signature: signed)
+    init(fullArguments: Bool) { self.fullArguments = fullArguments }
+
+    /// The asking process and what started it, read while the request was fresh. Nothing if the kernel does not confirm the log.
+    static func capture(_ r: Request) -> [Captured]? {
+        guard case .proven(let proof) = r.verdict, case .same(let p) = Proc.check(r.time, pid: proof.asker.party.pid, path: proof.asker.party.path) else { return nil }
+        return p.ancestry.map(Captured.init)
     }
 
-    /// `captured` is the ancestry taken while the request was fresh (watch mode).
-    mutating func event(_ r: Request, captured: [Captured]? = nil) -> Event {
-        var e = Event(kind: [.prompt: .prompt, .maybe: .maybe, .check: .check][r.kind]!, time: r.time, service: r.service ?? "unknown permission")
-        e.grantee = r.isAmbiguous ? nil : r.grantee
-        e.delayed = r.delayed
-        e.answer = r.result.map { Event.Answer(value: $0.value, reason: $0.reason, time: r.time.addingTimeInterval(r.answerDelay)) }
-        e.unreadable = r.unreadable
-        e.target = r.target.map { displayName($0.path) }
-        if let b = r.blamedApp { e.blamed = process(b.pid, b.path, b.identifier, Proc.at(r.time, pid: b.pid, path: b.path)) }
-
-        if let a = r.asker {
-            let live = Proc.at(r.time, pid: a.pid, path: a.path)
-            e.askedBy = process(a.pid, a.path, a.identifier, live)
-            // A helper inside an app is not the app: call it by its own name.
-            if a.pid != e.blamed?.pid { e.askedBy!.name = (a.path as NSString).lastPathComponent }
-            if let line = captured ?? live?.ancestry.map(Captured.init), !line.isEmpty {
-                e.ancestry = line.map(\.step)
-                if let blamed = r.blamedApp, !line.contains(where: { $0.proc.pid == blamed.pid }) {
-                    e.ancestryNote = "\(line[0].proc.name)'s parent is launchd or has exited, so its link to \(e.blamed?.name ?? "the app") cannot be shown."
-                }
-            } else {
-                e.ancestryNote = "unknown: \(e.askedBy!.name) had already exited."
+    /// `captured` is what `capture` returned earlier, when the process may have still been alive.
+    func event(_ r: Request, captured: [Captured]? = nil) -> Event {
+        var e = Event(r), conflict: String?
+        func look(_ p: Party) -> Event.Process {
+            let known = captured?.last.flatMap { $0.proc.pid == p.pid ? $0.proc : nil }
+            var live: Proc?
+            switch Proc.check(r.time, pid: p.pid, path: p.path) {
+            case .same(let proc): live = proc
+            case .cannotCheck: break
+            // It was right when it was captured, so it has started another program since.
+            case .differs(let now): if known == nil { conflict = "the log names \(p.path) for pid \(p.pid), but that process runs \(now)." }
             }
-        } else if r.isAmbiguous {
-            e.askedByNote = "cannot tell: the log line can be read in more than one way."
-        } else if !r.unreadable.isEmpty {
-            e.askedByNote = "cannot tell: askedby does not know this log format."
+            return Event.Process(name: displayName(p.path), pid: p.pid, path: p.path, identifier: p.identifier, running: live != nil,
+                                 confirmed: live != nil || known != nil, signature: live.map(signatures.of) ?? signatures.of(exited: p.path))
         }
-        e.allow = Service.find(e.service)?.allow.replacingOccurrences(of: "{target}", with: e.target ?? "another app")
+        switch r.verdict {
+        case .refused: return e
+        case .missing(let blamed):
+            if let blamed { e.name(blamed: blamed, look: look) }
+        case .proven(let proof):
+            e.name(proof, targetName: proof.target.map { displayName($0.party.path) }) { party in
+                var p = look(party)
+                // A helper inside an app is not the app: call it by its own name.
+                if party == proof.asker.party, proof.asker != proof.blamed { p.name = (party.path as NSString).lastPathComponent }
+                return p
+            }
+            if let line = captured ?? Self.capture(r), !line.isEmpty {
+                let blamed = proof.blamed.party
+                e.trace(line.map { $0.step(full: fullArguments) }, note: line.contains { $0.proc.pid == blamed.pid } ? nil
+                    : "\(line[0].proc.name)'s parent is launchd or has exited, so its link to \(displayName(blamed.path)) cannot be shown.")
+            } else { e.trace([], note: "unknown: \((proof.asker.party.path as NSString).lastPathComponent) had already exited.") }
+        }
+        if let conflict { e.refuse(conflict, r.unreadable) }
         return e
     }
 
-    mutating func event(_ b: NetworkBlock) -> Event {
-        var e = Event(kind: .localNetwork, time: b.last, service: "LocalNetwork")
-        e.count = b.count
-        e.grantee = b.bundleID
-        e.allow = Service.find(e.service)?.allow
-        e.askedByNote = "macOS does not log this for Local Network. It logs only the app it holds responsible."
+    func event(_ b: NetworkBlock) -> Event {
         // There is no path in the log, so the executable's UUID has to confirm that the pid is still the same program.
-        if let live = Proc.at(b.first, pid: b.pid, path: nil), live.uuid == b.uuid, let path = live.path {
-            e.blamed = process(b.pid, path, b.bundleID, live)
-            e.candidates = Proc.responsible(to: b.pid).map(\.step)
-        } else {
-            e.blamed = Event.Process(name: b.bundleID ?? "unidentified program", pid: b.pid, path: nil, identifier: b.bundleID, running: false,
-                                     signature: "The log has only the UUID of its executable, \(b.uuid).")
-        }
-        return e
+        guard let live = Proc(b.pid), live.start <= b.first, live.uuid == b.uuid, let path = live.path else { return Event(b, app: nil, candidates: nil) }
+        let app = Event.Process(name: displayName(path), pid: b.pid, path: path, identifier: b.bundleID, running: true, confirmed: true, signature: signatures.of(live))
+        return Event(b, app: app, candidates: Proc.responsible(to: b.pid).filter(Self.needsPermission).map { Event.Step(pid: $0.pid, name: $0.name, path: $0.path, command: nil) })
+    }
+
+    /// Apple TN3179: macOS allows the local network to "any program running as root" and to "command-line tools run from Terminal or
+    /// over SSH, including any child processes they spawn". Those never cause this prompt. Other terminals are not mentioned there.
+    static func needsPermission(_ p: Proc) -> Bool {
+        if p.user == 0 { return false }
+        let above = p.ancestry.dropLast().map { $0.path ?? "" }
+        return !above.contains { $0 == "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal" || $0 == "/usr/sbin/sshd" || $0 == "/usr/libexec/sshd-session" }
     }
 
     /// An event from the history says what was alive then. Look again.
-    func refreshed(_ event: Event) -> Event {
-        func look(_ p: Event.Process?) -> Event.Process? {
-            guard var p else { return nil }
-            p.running = p.running && Proc.at(event.time, pid: p.pid, path: p.path) != nil
-            return p
+    static func refreshed(_ event: Event) -> Event {
+        event.refreshed { p in
+            guard let path = p.path else { return Proc(p.pid).map { $0.start <= event.time } ?? false }
+            if case .same = Proc.check(event.time, pid: p.pid, path: path) { return true } else { return false }
         }
-        var e = event
-        e.askedBy = look(e.askedBy)
-        e.blamed = look(e.blamed)
-        return e
     }
 }

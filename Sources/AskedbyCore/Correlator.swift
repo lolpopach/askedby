@@ -12,24 +12,33 @@ public final class Request {
     }
 
     public let time: Date
-    public internal(set) var service: String?
-    public internal(set) var chain: Chain?
-    public internal(set) var grantee: String?
+    /// Counts up, so that it is never used twice in one run.
+    public let serial: Int
+    /// The same request has the same id in the live stream and in the log: tccd's pid, the activity and the message id.
+    public var id: String { "\(origin)/\(messageID ?? "-")" }
+    let origin: String
+    var messageID: String?
+    var evidence = Evidence()
+
+    public var service: String? { evidence.service }
+    public var grantee: String? { evidence.grantee }
+    public var verdict: Verdict { evidence.verdict }
+    /// Log lines that could not be trusted.
+    public var unreadable: [String] { evidence.lines }
     /// tccd held the dialog back. Seen when the screen was locked.
     public internal(set) var delayed = false
     /// `authValue` and `authReason` of the final answer.
     public internal(set) var result: (value: Int, reason: Int)?
-    /// Log lines that could not be read, or could be read in more than one way.
-    public internal(set) var unreadable: [String] = []
-    public internal(set) var isAmbiguous = false
+
+    /// false once a line says that this request never shows anything.
+    public var canPrompt: Bool { preflight != true && !neverPrompts }
 
     var prompted = false, sawContext = false, neverPrompts = false
     var preflight: Bool?
     var storedAnswerUnknown = false
-    var blamed: Party?
     public internal(set) var answerDelay: TimeInterval = 0
 
-    init(time: Date) { self.time = time }
+    init(time: Date, serial: Int, origin: String) { self.time = time; self.serial = serial; self.origin = origin }
 
     public var kind: Kind {
         if prompted { return .prompt }
@@ -42,31 +51,13 @@ public final class Request {
         }
         return .maybe
     }
-
-    /// The process that asked, unless the lines contradict each other.
-    public var asker: Party? { isAmbiguous ? nil : chain?.asker }
-    public var blamedApp: Party? { isAmbiguous ? nil : chain?.blamed ?? blamed }
-    /// For Automation, the app that would be controlled is the one that asks tccd.
-    public var target: Party? { service == "kTCCServiceAppleEvents" && !isAmbiguous && chain?.accessing != nil ? chain?.requesting : nil }
-
-    /// A program can hide a fake role in its path. The blamed process is logged a second time, so compare.
-    func crossCheck() {
-        if let blamed, let chain, chain.blamed != nil, chain.blamed?.pid != blamed.pid || chain.blamed?.path != blamed.path { isAmbiguous = true }
-    }
-
-    func note<T>(_ parsed: Parsed<T>, _ line: String) -> T? {
-        switch parsed {
-        case .ok(let v): return v
-        case .ambiguous: isAmbiguous = true; unreadable.append(line); return nil
-        case .unknown: unreadable.append(line); return nil
-        }
-    }
 }
 
 /// Blocked traffic to the local network. macOS logs neither who sent it nor whether it showed a prompt.
 public final class NetworkBlock {
     /// The app macOS holds responsible, not the process that sent the traffic.
     public let pid: Int32
+    public var id: String { "lan/\(pid)/\(uuid)" }
     /// LC_UUID of that app's main executable.
     public let uuid: String
     public let first: Date
@@ -85,22 +76,33 @@ public final class Correlator {
     /// Oldest line that can prove a prompt. On macOS 27.3.1 these were gone within minutes.
     public private(set) var oldestPromptLine: Date?
     public private(set) var oldestLine: Date?
+    /// Requests and blocks that were given up unfinished because there were too many.
+    public private(set) var dropped = 0
+
+    /// `dropped` since the last call.
+    public func takeDropped() -> Int { defer { dropped = 0 }; return dropped }
 
     private var byContext: [String: Request] = [:]
     private var byMessageID: [String: Request] = [:]
-    private var blockByThread: [String: NetworkBlock] = [:]
+    private var blockByThread: [UInt64: NetworkBlock] = [:]
+    private var blockByProcess: [String: NetworkBlock] = [:]
+    private var serial = 0
+    private let limit: Int
+    private let wantsChecks: Bool
 
-    public init() {}
+    /// Holds at most `limit` requests. `wantsChecks`: finished silent checks count as a loss too.
+    public init(limit: Int = 2000, wantsChecks: Bool = false) { self.limit = limit; self.wantsChecks = wantsChecks }
 
-    /// What `log` needs to send. Info lines outlive the AUTHREQ lines, so both are read.
+    /// What `log` needs to send. The path keeps out other programs that call themselves tccd.
+    /// Info lines outlive the AUTHREQ lines, so both are read.
     public static let predicate = """
-        (process == "tccd" AND subsystem == "com.apple.TCC" AND (eventMessage BEGINSWITH "AUTHREQ_" \
+        (processImagePath BEGINSWITH "\(LogEntry.tccFolder)" AND process == "tccd" AND subsystem == "com.apple.TCC" AND (eventMessage BEGINSWITH "AUTHREQ_" \
         OR eventMessage BEGINSWITH "AttributionChain: " OR eventMessage BEGINSWITH "Handling access request" \
         OR eventMessage BEGINSWITH "Delaying prompt" OR eventMessage BEGINSWITH "Prompting for access" \
         OR (eventMessage BEGINSWITH "REQUEST_MSG" AND eventMessage CONTAINS "TCCAccessRequest") \
         OR (eventMessage BEGINSWITH "REPLY_MSG" AND eventMessage CONTAINS "auth_value") \
         OR (eventMessage BEGINSWITH "Service kTCC" AND eventMessage CONTAINS "does not allow prompting"))) \
-        OR (process == "UserEventAgent" AND subsystem == "com.apple.networkextension" \
+        OR (processImagePath == "\(LogEntry.networkAgent)" AND subsystem == "com.apple.networkextension" \
         AND (eventMessage BEGINSWITH "Got local network blocked" OR eventMessage BEGINSWITH "Found bundle ID" \
         OR eventMessage BEGINSWITH "Failed to find bundle ID"))
         """
@@ -108,7 +110,7 @@ public final class Correlator {
     /// Returns the request that the line belongs to, if any.
     @discardableResult
     public func ingest(_ e: LogEntry) -> Request? {
-        if e.isFromNetworkAgent { ingestNetwork(e); return nil }
+        if e.isFromNetworkAgent { ingestBlock(e); return nil }
         guard e.isFromTCC else { return nil }
         oldestLine = oldestLine ?? e.time
         let m = e.message
@@ -116,25 +118,28 @@ public final class Correlator {
 
         if m.hasPrefix("REQUEST_MSG: msgID=") {
             let r = add(e)
-            byMessageID[key(e, field("msgID", in: m) ?? "")] = r
+            // "(null)" when one tccd passes a request on to the other.
+            if let id = field("msgID", in: m), id != "(null)" {
+                r.messageID = id
+                byMessageID[key(e, id)] = r
+                r.evidence.message(id: id, m)
+            }
+            r.evidence.request(m)
             r.preflight = only(m, "\n\tpreflight=").map { $0.hasPrefix("true") }
-            r.service = only(m, "\n\tservice=\"").flatMap { serviceName($0) }
             return r
         }
         if let text = after("AttributionChain: ", m) {
             let r = current(e)
-            // Automation logs several chains; the last one before the prompt is the one that matters.
-            r.chain = r.note(parseChain(text), m) ?? r.chain
-            r.crossCheck()
+            r.evidence.chain(text, m)
             return r
         }
         if let text = after("AUTHREQ_ATTRIBUTION: ", m) {
             let r = request(e)
             r.sawContext = true
-            if let start = text.range(of: ", attribution={"), text.hasSuffix(", },") {
-                r.chain = r.note(parseChain(String(text[start.upperBound...].dropLast(3))), m) ?? r.chain
-            } else { _ = r.note(Parsed<Chain>.unknown, m) }
-            r.crossCheck()
+            let head = ", attribution={"
+            if let start = text.range(of: head), text.hasSuffix(", },") || hasCutMark(m) {
+                r.evidence.chain(String(text[start.upperBound...].dropLast(hasCutMark(m) ? 0 : 3)), m)
+            } else { r.evidence.doubt(newFormat, m) }
             return r
         }
         if m.hasPrefix("AUTHREQ_CTX: ") {
@@ -146,41 +151,37 @@ public final class Correlator {
         if let text = after("AUTHREQ_PROMPTING: ", m) {
             let r = request(e)
             r.prompted = true
-            r.service = field("service", in: text).flatMap { serviceName($0) } ?? r.service
+            r.evidence.service(field("service", in: text).flatMap { serviceName($0) }, m)
             var tail = text[...]
             while tail.last == " " || tail.last == "," { tail.removeLast() }
-            let subject = tail.range(of: ", subject=").map { parseSubject(String(tail[$0.upperBound...])) } ?? .unknown
-            apply(r.note(subject, m), to: r)
+            if let start = tail.range(of: ", subject=") { r.evidence.subject(String(tail[start.upperBound...]), m) }
+            else { r.evidence.doubt(newFormat, m) }
             return r
         }
         if let text = after("AUTHREQ_RESULT: ", m) {
             guard let value = field("authValue", in: text).flatMap({ Int($0) }), let reason = field("authReason", in: text).flatMap({ Int($0) }) else { return nil }
             // The result can come long after the other lines expired; alone it says nothing.
             guard let r = byMessageID[key(e, field("msgID", in: text) ?? "")] else { return nil }
-            r.result = (value, reason)
-            r.answerDelay = e.time.timeIntervalSince(r.time)
-            return r
+            return answered(r, value, reason, e)
         }
         if m.hasPrefix("REPLY_MSG: ") {
             // One tab: the answer itself, not an entry in a list of stored answers.
             guard let value = only(m, "\n\tauth_value=").flatMap(leadingNumber), let reason = only(m, "\n\tauth_reason=").flatMap(leadingNumber),
                   let r = byContext[context(e)] else { return nil }
-            r.result = (value, reason)
-            r.answerDelay = e.time.timeIntervalSince(r.time)
-            return r
+            return answered(r, value, reason, e)
         }
         if let text = after("Handling access request to ", m) {
             let r = current(e)
-            r.service = serviceName(String(text.prefix(while: { $0 != "," }))) ?? r.service
+            r.evidence.service(serviceName(text), m)
             if let from = text.range(of: ", from "), let to = text.range(of: ", ReqResult(", options: .backwards), from.upperBound <= to.lowerBound {
-                apply(r.note(parseSubject(String(text[from.upperBound..<to.lowerBound])), m), to: r)
+                r.evidence.subject(String(text[from.upperBound..<to.lowerBound]), m)
                 r.storedAnswerUnknown = text[to.upperBound...].hasPrefix("Auth Right: Unknown")
-            } else { _ = r.note(Parsed<Chain>.unknown, m) }
+            } else { r.evidence.doubt(hasCutMark(m) ? cutOff : newFormat, m) }
             return r
         }
         if let text = after("Handling access request: ", m) {
             let r = current(e)
-            r.service = serviceName(String(text.prefix(while: { $0 != ":" }))) ?? r.service
+            r.evidence.service(serviceName(text), m)
             r.storedAnswerUnknown = text.contains(", authValue: 1,")
             return r
         }
@@ -193,6 +194,7 @@ public final class Correlator {
         if m.hasPrefix("Prompting for access to indirect object ") {
             let r = current(e)
             r.prompted = true
+            r.evidence.indirect()
             return r
         }
         if m.hasPrefix("Service kTCC"), m.contains("does not allow prompting") {
@@ -203,13 +205,36 @@ public final class Correlator {
         return nil
     }
 
+    private func answered(_ r: Request, _ value: Int, _ reason: Int, _ e: LogEntry) -> Request {
+        r.result = (value, reason)
+        r.answerDelay = max(0, e.time.timeIntervalSince(r.time))
+        return r
+    }
+
     /// For a long-running watch: drop old requests, except those that are still waiting for an answer.
     public func forget(before cutoff: Date, keep: (Request) -> Bool) {
         requests.removeAll { $0.time < cutoff && !keep($0) }
         blocks.removeAll { $0.last < cutoff.addingTimeInterval(-3600) }
-        let alive = Set(requests.map(ObjectIdentifier.init))
-        byContext = byContext.filter { alive.contains(ObjectIdentifier($0.value)) }
-        byMessageID = byMessageID.filter { alive.contains(ObjectIdentifier($0.value)) }
+        rebuild()
+    }
+
+    /// Someone can cause requests faster than anyone could read them. Memory and time stay bounded, and the loss is counted.
+    /// Always goes down to half, so that the work per line stays the same.
+    private func makeRoom(_ now: Date) {
+        let before = requests.count
+        requests.removeAll { $0.kind == .check && ($0.result != nil || abs(now.timeIntervalSince($0.time)) > 5) }
+        if wantsChecks { dropped += before - requests.count }
+        let extra = requests.count - limit / 2
+        if extra > 0 { requests.removeFirst(extra); dropped += extra }
+        rebuild()
+    }
+
+    private func rebuild() {
+        let alive = Set(requests.map(\.serial))
+        byContext = byContext.filter { alive.contains($0.value.serial) }
+        byMessageID = byMessageID.filter { alive.contains($0.value.serial) }
+        blockByProcess = Dictionary(blocks.map { ("\($0.pid) \($0.uuid)", $0) }, uniquingKeysWith: { $1 })
+        blockByThread = blockByThread.filter { blockByProcess["\($0.value.pid) \($0.value.uuid)"] === $0.value }
     }
 
     // MARK: Finding the request a line belongs to
@@ -219,49 +244,64 @@ public final class Correlator {
     private func key(_ e: LogEntry, _ id: String) -> String { "\(e.pid) \(id)" }
 
     private func add(_ e: LogEntry) -> Request {
-        let r = Request(time: e.time)
+        if requests.count >= limit { makeRoom(e.time) }
+        serial += 1
+        let r = Request(time: e.time, serial: serial, origin: "\(e.pid).\(e.activity)")
         requests.append(r)
-        byContext[context(e)] = r
+        if e.activity != 0 { byContext[context(e)] = r } // without an activity nothing ties two lines together
         return r
     }
 
-    /// Lines without an id belong to the request the same thread is working on.
+    /// Lines without an id belong to the request the same thread is working on, in the same activity.
+    /// The clock can jump both ways, hence `abs`.
     private func current(_ e: LogEntry) -> Request {
-        if let r = byContext[context(e)], e.time.timeIntervalSince(r.time) < 5 { return r }
+        if let r = byContext[context(e)], abs(e.time.timeIntervalSince(r.time)) < 5 { return r }
         return add(e)
     }
 
     private func request(_ e: LogEntry) -> Request {
-        let id = key(e, field("msgID", in: e.message) ?? "")
+        guard let id = field("msgID", in: e.message), id != "(null)" else { return current(e) }
         // A pid that is used again brings its message ids back.
-        if let r = byMessageID[id], e.time.timeIntervalSince(r.time) < 5 { return r }
-        let r = current(e)
-        byMessageID[id] = r
+        if let r = byMessageID[key(e, id)], abs(e.time.timeIntervalSince(r.time)) < 5 { return r }
+        var r = current(e)
+        if let other = r.messageID, other != id { r = add(e) } // the first lines of this message were lost
+        r.messageID = id
+        r.evidence.message(id: id, e.message)
+        byMessageID[key(e, id)] = r
         return r
-    }
-
-    private func apply(_ subject: Subject?, to r: Request) {
-        guard let subject else { return }
-        r.grantee = subject.grantee
-        r.blamed = subject.blamed
-        r.crossCheck()
     }
 
     // MARK: Local network
 
-    private func ingestNetwork(_ e: LogEntry) {
+    /// Returns the block that the line belongs to, if any.
+    @discardableResult
+    public func ingestBlock(_ e: LogEntry) -> NetworkBlock? {
+        guard e.isFromNetworkAgent else { return nil }
         if e.message.hasPrefix("Got local network blocked notification: ") {
             guard let pid = field("pid", in: e.message, separator: ": ").flatMap({ Int32($0) }),
-                  let uuid = field("uuid", in: e.message, separator: ": ") else { return }
+                  let uuid = field("uuid", in: e.message, separator: ": ") else { return nil }
             let block: NetworkBlock
-            if let known = blocks.first(where: { $0.pid == pid && $0.uuid == uuid }) { block = known; block.last = e.time; block.count += 1 }
-            else { block = NetworkBlock(pid: pid, uuid: uuid, time: e.time); blocks.append(block) }
-            blockByThread["\(e.thread)"] = block
-        } else if let id = after("Found bundle ID: ", e.message) {
-            blockByThread.removeValue(forKey: "\(e.thread)")?.bundleID = id
-        } else if e.message.hasPrefix("Failed to find bundle ID") {
-            blockByThread.removeValue(forKey: "\(e.thread)")
+            if let known = blockByProcess["\(pid) \(uuid)"] { block = known; block.last = e.time; block.count += 1 } else {
+                if blocks.count >= 500 {
+                    // Blocks without a bundle id never lead to a prompt.
+                    dropped += blocks.prefix(250).filter { $0.bundleID != nil }.count
+                    blocks.removeFirst(250)
+                    rebuild()
+                }
+                block = NetworkBlock(pid: pid, uuid: uuid, time: e.time)
+                blocks.append(block)
+                blockByProcess["\(pid) \(uuid)"] = block
+            }
+            blockByThread[e.thread] = block
+            return block
         }
+        if let id = after("Found bundle ID: ", e.message) {
+            let block = blockByThread.removeValue(forKey: e.thread)
+            block?.bundleID = id
+            return block
+        }
+        if e.message.hasPrefix("Failed to find bundle ID") { blockByThread.removeValue(forKey: e.thread) }
+        return nil
     }
 }
 
@@ -284,8 +324,3 @@ private func only(_ text: String, _ key: String) -> Substring? {
 }
 
 private func leadingNumber(_ text: Substring) -> Int? { Int(text.prefix(while: \.isNumber)) }
-
-private func serviceName<S: StringProtocol>(_ text: S) -> String? {
-    let name = text.prefix { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
-    return name.hasPrefix("kTCCService") ? String(name) : nil
-}

@@ -6,26 +6,33 @@ public struct HistoryError: Error { public let message: String }
 /// What the recorder tells the other commands.
 public struct RecorderState: Codable, Equatable, Sendable {
     public var version: String
-    /// Nothing was missed since then.
+    /// The recorder has been listening since then. macOS can still lose lines without saying so.
     public var recordingSince: Date?
+    /// The last time a test line that the recorder wrote to the log came back.
+    public var checkedAt: Date?
     public var error: String?
-    public init(version: String, recordingSince: Date?, error: String?) { self.version = version; self.recordingSince = recordingSince; self.error = error }
+    /// The recorder gave up this many requests and blocks because there were too many at once.
+    public var dropped: Int?
+    public init(version: String) { self.version = version }
 }
 
 /// A folder that only its owner can read, with one JSON event per line. Only the process that holds the lock writes.
 /// Every file is opened relative to the folder and without following links.
 public final class History {
     public static let maxBytes = 2_000_000, maxAge: TimeInterval = 30 * 86400
+    /// Blocked local traffic is frequent and must not push out the prompts.
+    static let maxBlocks = 200
     static let maxLine = 64_000
     static let file = "history.ndjson", temporary = "history.tmp", lockFile = "recorder.lock", stateFile = "recorder.json"
 
-    private let folder: Int32
+    private let folder: Int32, path: String
     private let maxBytes: Int
     private var lockDescriptor: Int32 = -1
 
     /// `parent` has to exist. Returns nil if the folder does not exist and `create` is false.
     public init?(parent: String, name: String = "askedby", create: Bool, maxBytes: Int = History.maxBytes) throws {
         self.maxBytes = maxBytes
+        path = "\(parent)/\(name)"
         let up = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
         guard up >= 0 else { throw HistoryError(message: "cannot use \(parent): \(errno == ELOOP ? "a part of this path is a symbolic link" : reason())") }
         defer { close(up) }
@@ -78,11 +85,11 @@ public final class History {
     }
 
     /// All or nothing: a reader sees the old file or the new one.
-    private func replace(_ name: String, with data: Data) throws {
+    private func replace(_ name: String, with data: Data, sync: Bool = true) throws {
         guard unlinkat(folder, Self.temporary, 0) == 0 || errno == ENOENT else { throw HistoryError(message: "cannot remove \(Self.temporary): \(reason())") }
         guard let fd = try file(Self.temporary, O_WRONLY | O_CREAT | O_EXCL) else { throw HistoryError(message: "cannot create \(Self.temporary)") }
         defer { close(fd) }
-        guard writeAll(fd, data), fsync(fd) == 0, renameat(folder, Self.temporary, folder, name) == 0 else {
+        guard writeAll(fd, data), !sync || fsync(fd) == 0, renameat(folder, Self.temporary, folder, name) == 0 else {
             let why = reason()
             unlinkat(folder, Self.temporary, 0)
             throw HistoryError(message: "cannot write \(name): \(why)")
@@ -101,27 +108,47 @@ public final class History {
 
     // MARK: Events
 
-    /// Oldest first. A line that cannot be read, such as one cut off by a power failure, is skipped.
-    public func events(now: Date = Date()) throws -> [Event] {
-        var list: [Event] = []
-        for line in try read(Self.file, limit: maxBytes)?.split(separator: 0x0A) ?? [] {
-            if let e = decode(Event.self, Data(line)) { list.merge(e) }
+    /// What a line in the file is.
+    private enum Item {
+        /// `raw` as long as one line says it all: it may hold fields of a newer version.
+        case event(Event, raw: Data?)
+        /// A kind of event that only a newer version knows.
+        case foreign(Data)
+    }
+
+    /// In the order of the file, each event once. A line that is not JSON, such as one cut off by a power failure, is left out.
+    private func items() throws -> (items: [Item], lines: Int) {
+        var list = EventList(), order: [(id: Int?, raw: Data)] = [], lines = 0, count: [Int] = []
+        for line in try read(Self.file, limit: maxBytes + Self.maxLine)?.split(separator: 0x0A) ?? [] {
+            lines += 1
+            let raw = Data(line)
+            if let e = decode(Event.self, raw) {
+                guard e.obeysTheRule else { continue }
+                let before = list.events.count
+                list.merge(e)
+                if list.events.count > before { order.append((before, raw)); count.append(1) }
+                else if let i = list.position(of: e.id) { count[i] += 1 }
+            } else if let o = try? JSONSerialization.jsonObject(with: raw) as? [String: Any], let kind = o["kind"] as? String, Event.Kind(rawValue: kind) == nil {
+                order.append((nil, raw))
+            }
         }
-        return list.filter { now.timeIntervalSince($0.time) < Self.maxAge }.sorted { $0.time < $1.time }
+        return (order.map { o in o.id.map { .event(list.events[$0], raw: count[$0] == 1 ? o.raw : nil) } ?? .foreign(o.raw) }, lines)
+    }
+
+    /// Oldest first. Hides what is too old, but deletes nothing: the clock may be wrong.
+    public func events(now: Date = Date()) throws -> [Event] {
+        try items().items.compactMap { if case .event(let e, _) = $0 { return e } else { return nil } }
+            .filter { now.timeIntervalSince($0.time) < Self.maxAge }.sorted { $0.time < $1.time }
     }
 
     /// Adds one line. An event that is already there is written again in full, and `events` puts the two together.
-    public func append(_ event: Event, now: Date = Date()) throws {
-        var line = Data(json(Self.trimmed(event), pretty: false).utf8)
+    public func append(_ event: Event) throws {
+        try requireLock()
+        var line = Data(json(event.trimmed(to: Self.maxLine), pretty: false).utf8)
         line.append(0x0A)
         guard let fd = try file(Self.file, O_RDWR | O_CREAT | O_APPEND) else { throw HistoryError(message: "cannot create \(Self.file)") }
         defer { close(fd) }
         let before = size(fd)
-        if before + line.count + 1 > maxBytes {
-            var list = try events(now: now)
-            list.merge(event)
-            return try rewrite(list, limit: maxBytes / 2)
-        }
         // A cut-off last line must not swallow this one.
         var last: UInt8 = 0x0A
         if before > 0, pread(fd, &last, 1, off_t(before - 1)) == 1, last != 0x0A { line.insert(0x0A, at: 0) }
@@ -130,38 +157,33 @@ public final class History {
             ftruncate(fd, off_t(before))
             throw HistoryError(message: "cannot write \(Self.file): \(why)")
         }
+        if before + line.count > maxBytes { try rewrite(items().items, limit: maxBytes / 2) }
     }
 
-    /// Drops what is too old and lines that newer ones replaced. Does nothing if there is nothing to drop.
-    public func tidy(now: Date = Date()) throws {
-        guard let data = try read(Self.file, limit: maxBytes + 1) else { return }
-        let keep = try events(now: now)
-        if data.count > maxBytes || data.split(separator: 0x0A).count != keep.count { try rewrite(keep, limit: maxBytes) }
+    /// Joins lines about the same event. `dropOld` also deletes what is older than `maxAge`: only for a caller that trusts the clock.
+    public func tidy(dropOld: Bool, now: Date = Date()) throws {
+        try requireLock()
+        var (all, lines) = try items()
+        if dropOld { all.removeAll { if case .event(let e, _) = $0 { return now.timeIntervalSince(e.time) >= Self.maxAge } else { return false } } }
+        if bytes > maxBytes || lines != all.count { try rewrite(all, limit: maxBytes) }
     }
 
     /// Writes the newest events that fit.
-    private func rewrite(_ events: [Event], limit: Int) throws {
-        var lines: [Data] = [], total = 0
-        for e in events.reversed() {
-            let line = Data(json(Self.trimmed(e), pretty: false).utf8)
+    private func rewrite(_ items: [Item], limit: Int) throws {
+        var lines: [Data] = [], total = 0, blocks = 0
+        for item in items.reversed() {
+            let line: Data
+            switch item {
+            case .foreign(let raw): line = raw
+            case .event(let e, let raw):
+                if e.kind == .localNetwork { blocks += 1; if blocks > Self.maxBlocks { continue } }
+                line = raw ?? Data(json(e.trimmed(to: Self.maxLine), pretty: false).utf8)
+            }
             total += line.count + 1
             if total > limit { break }
             lines.append(line)
         }
         try replace(Self.file, with: Data(lines.reversed().flatMap { $0 + [0x0A] }))
-    }
-
-    /// No single event may push out all the others.
-    static func trimmed(_ event: Event) -> Event {
-        var e = event
-        // A log line can quote anything. Command lines were masked when they were read.
-        e.unreadable = event.unreadable.prefix(3).flatMap { maskSecrets([$0]) }
-        if json(e, pretty: false).utf8.count > maxLine {
-            for i in e.ancestry.indices { e.ancestry[i].command = nil }
-            e.candidates = nil
-            e.ancestryNote = "The command lines were too long to keep."
-        }
-        return e
     }
 
     // MARK: Recorder
@@ -175,8 +197,15 @@ public final class History {
         return true
     }
 
-    /// False once the lock file was deleted: another recorder could then start.
-    public var holdsLock: Bool { var info = stat(); return lockDescriptor >= 0 && fstat(lockDescriptor, &info) == 0 && info.st_nlink == 1 }
+    /// False once the lock file or the folder was deleted or replaced: another recorder could then be writing.
+    public var holdsLock: Bool {
+        var mine = stat(), there = stat()
+        guard lockDescriptor >= 0, fstat(lockDescriptor, &mine) == 0, fstatat(folder, Self.lockFile, &there, AT_SYMLINK_NOFOLLOW) == 0,
+              mine.st_dev == there.st_dev, mine.st_ino == there.st_ino else { return false }
+        return fstat(folder, &mine) == 0 && lstat(path, &there) == 0 && mine.st_dev == there.st_dev && mine.st_ino == there.st_ino
+    }
+
+    private func requireLock() throws { if !holdsLock { throw HistoryError(message: "this recorder no longer owns the history folder") } }
 
     /// The process that holds the lock. Not for that process itself: closing the file here would release its lock.
     public var recorder: Int32? {
@@ -189,7 +218,10 @@ public final class History {
     public var state: RecorderState? {
         get { (try? read(Self.stateFile, limit: 65536)).flatMap { $0 }.flatMap { decode(RecorderState.self, $0) } }
     }
-    public func save(_ state: RecorderState) throws { try replace(Self.stateFile, with: Data(json(state, pretty: false).utf8)) }
+    public func save(_ state: RecorderState) throws {
+        try requireLock()
+        try replace(Self.stateFile, with: Data(json(state, pretty: false).utf8), sync: false)
+    }
 
     public var bytes: Int {
         guard let fd = try? file(Self.file, O_RDONLY) else { return 0 }

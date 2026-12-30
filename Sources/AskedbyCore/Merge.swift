@@ -1,41 +1,62 @@
 import Foundation
 
-extension Event {
-    /// The same prompt, seen twice: live and in the log, or before and after a restart.
-    /// Log lines expire one by one, so two readings can start at slightly different lines and one can lack a process.
-    public func isSamePrompt(as other: Event) -> Bool {
-        let gap = abs(time.timeIntervalSince(other.time))
-        guard service == other.service, target == nil || other.target == nil || target == other.target else { return false }
-        if kind == .localNetwork { return other.kind == .localNetwork && blamed?.pid == other.blamed?.pid && grantee == other.grantee && gap < 3600 }
-        return gap < 2 && (askedBy == nil || other.askedBy == nil || askedBy?.pid == other.askedBy?.pid)
-    }
+/// Events by id. Nothing else joins two events: not the time, the permission or the process.
+public struct EventList {
+    public private(set) var events: [Event] = []
+    private var index: [String: Int] = [:]
+    /// By activity: requests with a message id, and leftovers whose message id was lost.
+    private var complete: [Substring: Int] = [:], leftover: [Substring: Int] = [:]
 
-    /// Keeps what was seen first, when the processes were still there, and adds what is new.
-    public func adding(_ new: Event) -> Event {
-        var e = self
-        if new.kind == .prompt { e.kind = .prompt }
-        e.askedBy = askedBy ?? new.askedBy
-        if e.askedBy != nil { e.askedByNote = nil }
-        e.blamed = blamed ?? new.blamed
-        e.grantee = grantee ?? new.grantee
-        e.target = target ?? new.target
-        if ancestry.isEmpty, !new.ancestry.isEmpty { e.ancestry = new.ancestry; e.ancestryNote = new.ancestryNote }
-        e.answer = answer ?? new.answer
-        e.delayed = delayed || new.delayed
-        e.count = [count, new.count].compactMap { $0 }.max()
-        return e
-    }
-}
+    public init(_ events: [Event] = []) { events.forEach { merge($0) } }
 
-extension Array where Element == Event {
+    public subscript(id: String) -> Event? { index[id].map { events[$0] } }
+
+    func position(of id: String) -> Int? { index[id] }
+
+    /// `<tccd's pid>.<activity>/<message id, or - if it was lost>`
+    private func parts(_ id: String) -> (activity: Substring, isLeftover: Bool) { (id.prefix { $0 != "/" }.drop { $0 != "." }, id.hasSuffix("/-")) }
+
     /// Returns the merged event when it says something new.
     @discardableResult
     public mutating func merge(_ event: Event) -> Event? {
-        guard let i = lastIndex(where: { $0.isSamePrompt(as: event) }) else { append(event); return event }
-        let merged = self[i].adding(event)
-        if merged == self[i] { return nil }
-        self[i] = merged
-        return merged
+        // An id can come back after a restart of the Mac. A day apart it is another request.
+        func near(_ i: Int) -> Bool { abs(events[i].time.timeIntervalSince(event.time)) < 86400 }
+        if let i = index[event.id], near(i) {
+            let merged = events[i].adding(event)
+            if merged == events[i] { return nil }
+            events[i] = merged
+            return merged
+        }
+        // Leftovers of a request that is there in full are not another request. They are left out, not joined, and a refusal stays.
+        let (activity, isLeftover) = parts(event.id)
+        if event.kind != .localNetwork {
+            if isLeftover, event.attribution == .missing, let i = complete[activity], near(i) { return nil }
+            if !isLeftover, let i = leftover[activity], events[i].attribution == .missing, near(i) {
+                index[events[i].id] = nil
+                leftover[activity] = nil
+                add(event, at: i)
+                return event
+            }
+        }
+        events.append(event)
+        add(event, at: events.count - 1)
+        return event
+    }
+
+    private mutating func add(_ event: Event, at i: Int) {
+        events[i] = event
+        index[event.id] = i
+        guard event.kind != .localNetwork else { return }
+        let (activity, isLeftover) = parts(event.id)
+        if isLeftover { leftover[activity] = i } else { complete[activity] = i }
+    }
+
+    /// Keeps the newest.
+    public mutating func keep(last n: Int) {
+        guard events.count > n else { return }
+        events.removeFirst(events.count - n)
+        (index, complete, leftover) = ([:], [:], [:])
+        for (i, e) in events.enumerated() { add(e, at: i) }
     }
 }
 

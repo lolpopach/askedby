@@ -38,6 +38,13 @@ func promptLines(app: String = "/Applications/Term.app/Contents/MacOS/Term", chi
      "AUTHREQ_PROMPTING: msgID=\(id), service=kTCCServiceSystemPolicyDocumentsFolder, subject=Sub:{org.example.term}Resp:\(party("org.example.term", 10, app, responsible: true)), "]
 }
 
+extension Request {
+    var proof: Proof? { if case .proven(let p) = verdict { p } else { nil } }
+    var asker: Party? { proof?.asker.party }
+    var blamedApp: Party? { proof?.blamed.party }
+    var isRefused: Bool { if case .refused = verdict { true } else { false } }
+}
+
 @Suite struct RecordedLines {
     @Test func documentsPromptNamesTheChildNotTheAppOrTheDaemon() throws {
         let prompts = try fixture("documents-child").requests.filter { $0.kind == .prompt }
@@ -80,7 +87,7 @@ func promptLines(app: String = "/Applications/Term.app/Contents/MacOS/Term", chi
         #expect(r.asker?.pid == 26127)
         #expect(r.asker?.path == "/Applications/Multi, Demo {1}.app/Contents/MacOS/helper")
         #expect(r.blamedApp?.pid == 26123)
-        #expect(r.target?.identifier == "com.apple.finder")
+        #expect(r.proof?.target?.party.identifier == "com.apple.finder")
     }
 
     @Test func silentChecksAreNotPrompts() throws {
@@ -96,12 +103,11 @@ func promptLines(app: String = "/Applications/Term.app/Contents/MacOS/Term", chi
         "/Applications/A, B = C {1}/pid 7/tool",
         "/tmp/}, x",
         "/tmp/Ünï 漢字 }/a=b",
-        "/tmp/{TCCDProcess: /x",
     ])
     func oddPathsAreReadExactly(path: String) throws {
         let r = try #require(feed(promptLines(child: path)).requests.first)
         #expect(r.asker?.path == path)
-        #expect(!r.isAmbiguous)
+        #expect(!r.isRefused)
         #expect(try #require(feed(promptLines(app: path)).requests.first).blamedApp?.path == path)
     }
 
@@ -111,11 +117,12 @@ func promptLines(app: String = "/Applications/Term.app/Contents/MacOS/Term", chi
         "/tmp/a}, accessing=" + party("com.apple.finder", 1, "/System/Finder"),
         "/tmp/a, pid=1, auid=0, euid=0, binary_path=/bin/ls",
         "/tmp/a, pid=1",
+        "/tmp/{TCCDProcess: /x",
     ])
     func fakeRolesInTheChildPathAreRefused(path: String) throws {
         let r = try #require(feed(promptLines(child: path)).requests.first)
         #expect(r.kind == .prompt)
-        #expect(r.asker == nil && r.isAmbiguous && !r.unreadable.isEmpty)
+        #expect(r.asker == nil && r.isRefused && !r.unreadable.isEmpty)
     }
 
     /// Without a real `accessing`, a fake one in the app's path keeps the usual order. The second mention of the app gives it away.
@@ -144,7 +151,7 @@ func promptLines(app: String = "/Applications/Term.app/Contents/MacOS/Term", chi
     @Test func aChangedFormatIsReportedNotSwallowed() throws {
         let r = try #require(feed(["AUTHREQ_PROMPTING: msgID=1.1, service=kTCCServiceCamera, who=<new thing>"]).requests.first)
         #expect(r.kind == .prompt && r.asker == nil && r.unreadable.count == 1)
-        #expect(!r.isAmbiguous)
+        #expect(r.verdict == .refused("askedby does not know this log format."))
     }
 
     @Test func cutOffLinesAreNotGuessed() throws {

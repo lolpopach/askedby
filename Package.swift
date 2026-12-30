@@ -10,5 +10,6 @@ let package = Package(
         // Everything that touches the machine.
         .executableTarget(name: "askedby", dependencies: ["AskedbyCore"]),
         .testTarget(name: "AskedbyCoreTests", dependencies: ["AskedbyCore"], resources: [.copy("Fixtures")]),
+        .testTarget(name: "AskedbyTests", dependencies: ["askedby"]),
     ]
 )

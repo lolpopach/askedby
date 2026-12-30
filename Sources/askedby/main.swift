@@ -4,22 +4,33 @@ import AskedbyCore
 let version = "0.1.0"
 
 let help = """
-    askedby \(version): which process caused a macOS permission prompt, and what Allow would mean.
+    askedby \(version): which process caused a macOS permission prompt, and what
+    Allow would mean.
 
     USAGE
-      askedby on                                  record prompts in the background from now on
-      askedby [--last <time>] [--all] [--json]    explain the latest prompts
-      askedby status [--json]                     is the recorder running, and what does it cost
-      askedby off [--delete-history]              stop the recorder and remove what `on` created
-      askedby watch [--all] [--json]              explain each prompt as it appears, in this terminal
-      askedby permissions [--json]                list the permissions askedby can explain
-      askedby report [--last <time>]              print an anonymised log snippet for a bug report
+      askedby on                 record prompts in the background from now on
+      askedby [--last <time>] [--all]
+                                 explain the latest prompts
+      askedby status             is the recorder running, and what does it cost
+      askedby off [--delete-history]
+                                 stop the recorder and remove what `on` created
+      askedby watch [--all]      explain each prompt as it appears
+      askedby permissions        list the permissions askedby can explain
+      askedby report [--last <time>]
+                                 print an anonymised log snippet for a bug report
 
     OPTIONS
-      --last <time>    30s, 5m, 1h or 2d. Default: the last 5 minutes, and at least the latest 3 recorded prompts.
-                       Without the recorder there is only the system log, which can forget a prompt within seconds.
-      --all            also show silent checks, which never put anything on screen and are not recorded
-      --json           one JSON object, or one per line with watch (docs/json.md)
+      --last <time>    30s, 5m, 1h or 2d. Default: the last 5 minutes, and at
+                       least the latest 3 recorded prompts. Without the recorder
+                       there is only the system log, which can forget a prompt
+                       within seconds.
+      --all            also show silent checks, which never put anything on
+                       screen and are not recorded
+      --json           for the latest prompts, status, permissions, and one
+                       object per line for watch (docs/json.md)
+      --full-arguments keep whole command lines, with likely secrets masked, in
+                       the history (`on`), in JSON and in piped output. The
+                       default is program, script and subcommand only.
       -h, --help       this text
       --version        the version
 
@@ -28,17 +39,17 @@ let help = """
       1  nothing was found, or the recorder is not running (status)
       2  wrong usage
       3  the system log could not be read
-      4  a prompt was found, but its log line could not be read
+      4  a prompt was found, but nobody can be named for certain
       5  the recorder or its history could not be used
 
-    askedby changes no permission, answers no prompt and sends nothing. Only `on` writes files: a LaunchAgent
-    and a history that only you can read.
+    askedby changes no permission, answers no prompt and sends nothing. Only `on`
+    writes files: a LaunchAgent and a history that only you can read.
     """
 
-func warn(_ text: String) { FileHandle.standardError.write(Data("askedby: \(text)\n".utf8)) }
+func warn(_ text: String) { FileHandle.standardError.write(Data((wrap("askedby: \(text)", to: 80).joined(separator: "\n         ") + "\n").utf8)) }
 func fail(_ status: Int32, _ text: String) -> Never { warn(text); exit(status) }
 
-var command = "show", span: Double?, all = false, asJSON = false, deleteHistory = false
+var command = "show", span: Double?, all = false, asJSON = false, deleteHistory = false, fullArguments = false
 var arguments = Array(CommandLine.arguments.dropFirst())
 if let first = arguments.first, !first.hasPrefix("-") {
     guard ["on", "off", "status", "watch", "permissions", "report", "record"].contains(first) else { fail(2, "unknown command '\(printable(first))'. Try askedby --help.") }
@@ -51,6 +62,7 @@ while !arguments.isEmpty {
     case "--version": print("askedby \(version)"); exit(0)
     case "--all" where command == "show" || command == "watch": all = true
     case "--json" where !["on", "off", "report", "record"].contains(command): asJSON = true
+    case "--full-arguments" where ["show", "watch", "on", "record"].contains(command): fullArguments = true
     case "--delete-history" where command == "off": deleteHistory = true
     case "--last" where command == "show" || command == "report":
         guard let value = arguments.first, let seconds = parseDuration(value) else { fail(2, "--last needs a time such as 30s, 5m, 1h or 2d.") }
@@ -89,27 +101,27 @@ func using<T>(_ body: () throws -> T) -> T {
 }
 
 let environment = ProcessInfo.processInfo.environment
-let renderer = Renderer(color: isatty(STDOUT_FILENO) == 1 && (environment["NO_COLOR"] ?? "").isEmpty && environment["TERM"] != "dumb",
-                        home: NSHomeDirectory())
+let isTerminal = isatty(STDOUT_FILENO) == 1
+let renderer = Renderer(color: isTerminal && (environment["NO_COLOR"] ?? "").isEmpty && environment["TERM"] != "dumb",
+                        home: NSHomeDirectory(), macOS: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+/// Whole command lines go only to a person's screen, unless asked for.
+let showsArguments = fullArguments || (isTerminal && !asJSON)
 let logHelp = LogTool.isAdmin ? "" : "\nmacOS lets only administrators read the system log, and this account is not one. Run askedby from an administrator account."
 
 switch command {
 case "on":
-    let program = using { try Agent.on() }
-    output("""
-        Permission prompts are now recorded in the background, also after a restart.
-
-          runs       \(renderer.short(program)) record
-                     If you move this file, run `askedby on` again.
-          created    \(renderer.short(Agent.plist))
-                     \(renderer.short(History.parent + "/askedby")) (only you can read it)
-          keeps      explained prompts for \(Int(History.maxAge / 86400)) days, at most \(History.maxBytes / 1_000_000) MB. Likely secrets in commands are masked.
-          explain    askedby
-          undo       askedby off --delete-history
-
-        macOS may tell you that a background item was added. That is this one.
-
-        """)
+    let (program, started) = using { try Agent.on(fullArguments: fullArguments, progress: warn) }
+    output((started == .listening ? "Permission prompts are now recorded in the background, also after a restart.\n\n"
+        : "The recorder is installed but has not reached the log yet. `askedby status` shows\nwhen it has.\n\n")
+        + renderer.table("runs", ["\(renderer.short(program)) record"])
+        + (Agent.isTemporary(program) ? renderer.table("", ["Careful: this is a temporary place. Once the file is gone, nothing is recorded. Move it, then run `askedby on` again."])
+            : renderer.table("", ["If you move this file, run `askedby on` again."]))
+        + renderer.table("created", [renderer.short(Agent.plist), renderer.short(History.parent + "/askedby") + " (only you can read it)"])
+        + renderer.table("keeps", ["explained prompts for \(Int(History.maxAge / 86400)) days, at most \(History.maxBytes / 1_000_000) MB",
+                                   fullArguments ? "Whole command lines are kept. Likely secrets are masked, but no mask is complete." : "Of command lines only program, script and subcommand are kept."])
+        + renderer.table("explain", ["askedby"])
+        + renderer.table("undo", ["askedby off --delete-history"])
+        + "\nmacOS may tell you that a background item was added. That is this one.\n")
 
 case "off":
     let gone = using { try Agent.off(deleteHistory: deleteHistory) }
@@ -124,7 +136,7 @@ case "status":
     exit(status.running ? 0 : 1)
 
 case "record":
-    do { try Recorder.run() } catch {
+    do { try Recorder.run(fullArguments: fullArguments) } catch {
         // Such as an unusable folder or a full disk. launchd starts this again at once, so wait first.
         warn((error as? HistoryError)?.message ?? "\(error)")
         sleep(600)
@@ -133,50 +145,58 @@ case "record":
 
 case "permissions":
     if asJSON { output(json(Service.all, pretty: true) + "\n") } else {
-        let width = Service.all.map(\.name.count).max()!
         for s in Service.all.sorted(by: { $0.name < $1.name }) {
-            output(s.name.padding(toLength: width + 2, withPad: " ", startingAt: 0) + "The app can \(s.allow.replacingOccurrences(of: "{target}", with: "another app")).\n")
+            output(renderer.table(s.name, ["The app can \(s.allow.replacingOccurrences(of: "{target}", with: "another app"))."]
+                + (s.targets ?? [:]).sorted { $0.key < $1.key }.map { "For \($0.key): \($0.value)." }, column: 34))
         }
     }
 
 case "watch":
     if !LogTool.isAdmin { fail(3, "cannot read the system log." + logHelp) }
-    let w = Watcher(all: all) { event, isUpdate in
+    let w = Watcher(all: all, fullArguments: showsArguments) { event, isUpdate in
         if asJSON { output(json(event, pretty: false) + "\n") } else { output((isUpdate ? renderer.updateLine(event) : renderer.text(event)) + "\n") }
-        if !isUpdate, event.kind == .prompt, !event.unreadable.isEmpty { warn("please send the output of `askedby report` with a bug report. It is anonymised.") }
+        if event.attribution == .refused, event.kind == .prompt { warn("please send the output of `askedby report` with a bug report. It is anonymised.") }
     }
     watcher = w
     let signals = onSignal { w.stop(); exit(0) }
     var greeted = false
     do {
         try withExtendedLifetime(signals) {
-            try w.run(attached: { _ in if !greeted { greeted = true; warn("watching for permission prompts. Press Control-C to stop.") } }, ended: { warn($0) })
+            try w.run(attached: { how in
+                if !greeted { greeted = true; warn("watching for permission prompts. Press Control-C to stop.") }
+                if case .withGap(let why) = how { warn("prompts may be missing: \(printable(why)).") }
+            }, ended: { warn($0) })
         }
     }
     catch { fail(3, "cannot read the system log. \((error as? LogFailure)?.message ?? "\(error)")") }
+    exit(0)
 
 default:
     let now = Date(), from = now.addingTimeInterval(-(span ?? 300))
-    var events: [Event] = [], sources: [String] = [], since: Date?
+    var list = EventList(), sources: [String] = [], recorder: RecorderState?
     if command == "show" {
         do {
             if let history = try History.open() {
-                since = history.recorder == nil ? nil : history.state?.recordingSince
+                recorder = history.recorder == nil ? nil : history.state
                 let recorded = try history.events(now: now), recent = recorded.filter { $0.time >= from }.count
-                events = recorded.suffix(span == nil ? max(3, recent) : recent)
-                if since != nil || !events.isEmpty { sources = ["history"] }
+                list = EventList(recorded.suffix(span == nil ? max(3, recent) : recent).map(Inspector.refreshed))
+                if recorder != nil || !list.events.isEmpty { sources = ["history"] }
             }
         } catch { warn("the history is not used: \(printable((error as? HistoryError)?.message ?? "\(error)")).") }
     }
-    let needsLog = command == "report" || all || since.map { $0 > from } ?? true
-    let correlator = Correlator()
+    let since = recorder?.recordingSince
+    // Only a recorder that has just proven that it hears the log makes reading the log unnecessary.
+    let isCovered = since.map { $0 <= from } ?? false && recorder?.checkedAt.map { abs(now.timeIntervalSince($0)) < 90 } ?? false
+    let needsLog = command == "report" || all || !isCovered
+    let correlator = Correlator(wantsChecks: all)
     var raw: [String] = [], network: [String] = []
     if needsLog { do {
         sources.append("log")
         try LogTool.show(from: from) { e in
             correlator.ingest(e)
             guard command == "report" else { return }
-            if e.isFromTCC { raw.append(redact(e.message)) } else if case let line = redact(e.message), !network.contains(line) { network.append(line) }
+            if e.isFromTCC { raw.append(redact(e.message)); if raw.count > 2000 { raw.removeFirst(1000) } }
+            else if e.isFromNetworkAgent, network.count < 2000, case let line = redact(e.message), !network.suffix(20).contains(line) { network.append(line) }
         }
     } catch { fail(3, "cannot read the system log. \(printable((error as? LogFailure)?.message ?? "\(error)"))" + logHelp) } }
     if needsLog, !LogTool.isAdmin && correlator.oldestLine == nil { fail(3, "the system log came back empty." + logHelp) }
@@ -184,34 +204,39 @@ default:
     if command == "report" {
         let os = ProcessInfo.processInfo.operatingSystemVersion
         output("askedby \(version), macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)\n")
-        output("Names, paths and numbers are replaced. Please read it before you share it. Nothing was sent.\n\n")
+        output("Names, paths and numbers are replaced. Please read it before you share it.\nNothing was sent.\n\n")
         // The lines that matter most, then the latest of the rest.
         let odd = correlator.requests.flatMap(\.unreadable).map(redact)
-        let lines = (odd.isEmpty ? [] : ["Lines askedby could not read:"] + odd.suffix(20) + [""]) + ["Latest lines:"] + raw.suffix(40) + network.suffix(5)
+        let lines = (odd.isEmpty ? [] : ["Lines askedby could not trust:"] + odd.suffix(20) + [""]) + ["Latest lines:"] + raw.suffix(40) + network.suffix(5)
         lines.forEach { output($0 + "\n") }
         exit(raw.isEmpty && network.isEmpty ? 1 : 0)
     }
 
-    var inspector = Inspector()
-    events = events.map { inspector.refreshed($0) }
-    for r in correlator.requests where all ? r.service != nil : r.kind != .check { events.merge(inspector.event(r)) }
-    for b in correlator.blocks where all || b.bundleID != nil { events.merge(inspector.event(b)) }
-    events.sort { $0.time < $1.time }
+    let inspector = Inspector(fullArguments: showsArguments)
+    for r in correlator.requests where all ? r.service != nil : r.kind != .check {
+        // The recorder looked while the process was there. Now it may have become another program.
+        list.merge(list[r.id].map { $0.attribution != .missing } ?? false ? Event(r) : inspector.event(r))
+    }
+    for b in correlator.blocks where all || b.bundleID != nil { list.merge(inspector.event(b)) }
+    let events = list.events.sorted { $0.time < $1.time }, dropped = correlator.dropped + (recorder?.dropped ?? 0)
 
     if asJSON {
-        output(json(Report(version: version, from: from, to: now, sources: sources, recordingSince: since, promptLinesSince: correlator.oldestPromptLine, events: events), pretty: true) + "\n")
+        output(json(Report(version: version, from: from, to: now, sources: sources, recorder: recorder, dropped: dropped, promptLinesSince: correlator.oldestPromptLine, events: events), pretty: true) + "\n")
     } else {
         // An answer that came while nobody was listening is lost.
         let listening = max(min(since ?? from, from), now.addingTimeInterval(-86400))
         events.forEach { output(renderer.text($0, now: now, waiting: $0.time >= listening) + "\n") }
-        if span == nil, let last = events.last, last.time < from { output("There was no prompt in the last 5 minutes. These are the latest that were recorded.\n") }
+        if span == nil, let last = events.last, last.time < from { output("There was no prompt in the last 5 minutes. These are the latest that were\nrecorded.\n") }
         if !events.isEmpty { output("Source: " + sources.map { $0 == "log" ? "the system log" : "the history of the background recorder" }.joined(separator: " and ") + ".\n") }
 
         if events.isEmpty { warn(needsLog ? "no permission prompt in the log." : "no permission prompt was recorded.") }
+        if dropped > 0 { warn("\(dropped) log lines or requests were skipped because there were too many at once. Prompts may be missing.") }
         if let since, since > from {
-            warn("the recorder has been running only since \(renderer.ago(since, now)). Older prompts may be missing.")
+            warn("the recorder started at \(renderer.ago(since, now)). Older prompts may be missing.")
+        } else if since != nil, !isCovered {
+            warn("the recorder has not proven lately that it still hears the log, so the log was read too. See `askedby status`.")
         } else if since == nil, let oldest = correlator.oldestPromptLine, oldest.timeIntervalSince(from) > 30 {
-            warn("macOS has already dropped its prompt records from before \(renderer.ago(oldest, now)). Older prompts may be missing.")
+            warn("the log holds prompt records only from \(renderer.ago(oldest, now)), on. Older prompts may be missing.")
         } else if since == nil, correlator.oldestPromptLine == nil {
             warn("the log holds no prompt records at all for this time. macOS can drop them within seconds.")
         }
@@ -220,7 +245,7 @@ default:
         }
     }
     if events.contains(where: { $0.kind == .prompt && $0.askedBy == nil }) {
-        fail(4, "a prompt was logged in a form askedby cannot read reliably. Please send the output of `askedby report` with a bug report. It is anonymised.")
+        fail(4, "a prompt was logged, but askedby cannot say for certain who asked. Please send the output of `askedby report` with a bug report. It is anonymised.")
     }
     exit(events.isEmpty ? 1 : 0)
 }

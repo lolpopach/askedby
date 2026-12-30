@@ -5,9 +5,11 @@ public struct Renderer {
     public var color: Bool
     public var home: String
     public var timeZone: TimeZone
+    /// Settings pages are named as in macOS 27. On any other version the text says so.
+    public var knowsSettings: Bool
 
-    public init(color: Bool, home: String, timeZone: TimeZone = .current) {
-        self.color = color; self.home = home; self.timeZone = timeZone
+    public init(color: Bool, home: String, timeZone: TimeZone = .current, macOS: Int = 27) {
+        self.color = color; self.home = home; self.timeZone = timeZone; knowsSettings = macOS == 27
     }
 
     func bold(_ s: String) -> String { color ? "\u{1B}[1m\(s)\u{1B}[0m" : s }
@@ -32,7 +34,9 @@ public struct Renderer {
         printable(!home.isEmpty && path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path)
     }
 
-    private func command(_ step: Event.Step) -> String {
+    private func command(_ step: Event.Step) -> String { rawCommand(step) + (lookAlikes(in: step.name).map { " [careful: \($0)]" } ?? "") }
+
+    private func rawCommand(_ step: Event.Step) -> String {
         guard let args = step.command, let title = args.first else { return printable(step.name) }
         // npm and others replace their command line with one title and leave the rest empty.
         if args.dropFirst().allSatisfy(\.isEmpty), title.contains(" "), !title.hasPrefix("/") {
@@ -47,69 +51,89 @@ public struct Renderer {
         var rows: [(String, [String])] = []
         let blamed = e.blamed.map { printable($0.name) } ?? "the app"
 
-        if let p = e.askedBy {
-            rows.append(("asked by", describe(p)))
-        } else {
-            rows.append(("asked by", [e.askedByNote ?? "not in the log"]))
-        }
-        if let b = e.blamed {
-            if b.pid == e.askedBy?.pid { rows.append(("macOS blames", ["the same process"])) }
-            else { rows.append(("macOS blames", describe(b))) }
-        }
+        rows.append(("asked by", e.askedBy.map(describe) ?? [printable(e.askedByNote ?? "not in the log")]))
+        if let b = e.blamed { rows.append(("macOS blames", b.pid == e.askedBy?.pid ? ["the same process"] : describe(b))) }
         var chain: [String] = []
         for (depth, step) in e.ancestry.enumerated() {
-            chain.append(String(repeating: "  ", count: max(0, depth - 1)) + (depth > 0 ? "└ " : "") + command(step) + dim("  \(step.pid)"))
+            chain.append(String(repeating: "  ", count: min(8, max(0, depth - 1))) + (depth > 0 ? "└ " : "") + command(step) + dim("  \(step.pid)"))
         }
         if let note = e.ancestryNote { chain.append(printable(note)) }
         if !chain.isEmpty { rows.append(("started by", chain)) }
         if let candidates = e.candidates, !candidates.isEmpty {
-            rows.append(("part of it", candidates.map { command($0) + dim("  \($0.pid)") } + ["These ran when askedby looked. Any of them may have sent the traffic, or one that had exited."]))
+            rows.append(("part of it", candidates.map { printable($0.name) + dim("  \($0.pid)") } + ["These ran when askedby looked. One of them may have sent the traffic, or one that had exited."]))
         }
         if let allow = e.allow {
             var lines = ["\(blamed) can \(printable(allow))."]
             if e.kind != .check {
-                lines.append(e.blamed != nil && e.askedBy != nil && e.blamed?.pid != e.askedBy?.pid
-                    ? "So can every program that runs as part of \(blamed), not only \(printable(e.askedBy!.name))."
-                    : "So can every program that runs as part of \(blamed).")
+                lines.append("So can every program that runs as part of \(blamed)" + (e.blamed != nil && e.askedBy != nil && e.blamed?.pid != e.askedBy?.pid ? ", not only \(printable(e.askedBy!.name))." : "."))
             }
             rows.append(("if allowed", lines))
         } else {
             rows.append(("if allowed", ["askedby has no description of \(printable(e.service))."]))
         }
-        rows.append(("undo", [e.settings.map { "System Settings > Privacy & Security > \($0)" } ?? "askedby does not know the settings page for this permission."]))
+        rows.append(("undo", e.settings.map { ["System Settings > Privacy & Security > \($0)"] + (knowsSettings ? [] : ["This is the name on macOS 27. It may be named differently on your macOS."]) }
+            ?? ["askedby does not know the settings page for this permission."]))
         if let a = e.answer { rows.append(("answer", [a.text])) }
         else if e.kind == .prompt { rows.append(("answer", [waiting ? "none logged so far" : "not recorded"])) }
         switch e.kind {
-        case .maybe: rows.append(("note", ["macOS had no stored answer, so it may have prompted. The log line that would", "prove it is missing: macOS may drop those within minutes."]))
+        case .maybe: rows.append(("note", ["macOS had no stored answer, so it may have prompted. The log line that would prove it is missing: macOS may drop those within minutes."]))
         case .localNetwork: rows.append(("note", [(e.count.map { "Blocked \($0) time\($0 == 1 ? "" : "s"). " } ?? "") + "macOS does not log whether it showed a prompt."]))
-        case .prompt where e.delayed: rows.append(("note", ["macOS held this prompt back, for example because the screen was locked.", "It may not have been visible."]))
+        case .prompt where e.delayed: rows.append(("note", ["macOS held this prompt back, for example because the screen was locked. It may not have been visible."]))
         default: break
         }
         if !e.unreadable.isEmpty { rows.append(("log line", e.unreadable.prefix(3).map { printable($0) })) }
 
         let title = [Event.Kind.prompt: "", .maybe: " (possible prompt)", .check: " (silent check)", .localNetwork: " (blocked)"][e.kind]!
         var out = bold("\(now.map { ago(e.time, $0) } ?? clock(e.time))  \(printable(e.serviceName))\(title)") + "\n"
-        if let t = e.target { out += "          to control \(printable(t))\n" }
+        if let t = e.target { out += "          to control \(printable(t))\(lookAlikes(in: t).map { " [careful: \($0)]" } ?? "")\n" }
         out += "\n"
-        for (label, lines) in rows {
-            for (i, line) in lines.enumerated() {
-                let left = (i == 0 ? label : "").padding(toLength: 14, withPad: " ", startingAt: 0)
-                out += "  " + dim(left) + "  " + line + "\n"
+        for (label, lines) in rows { out += table(label, lines) }
+        return out
+    }
+
+    /// A label and its lines, at most 80 columns wide unless a single word is longer.
+    public func table(_ label: String, _ lines: [String], column: Int = 18) -> String {
+        var out = ""
+        for (i, line) in lines.enumerated() {
+            let left = "  " + dim((i == 0 ? label : "").padding(toLength: column - 4, withPad: " ", startingAt: 0)) + "  "
+            for (n, part) in wrap(line, to: 80 - column).enumerated() {
+                out += (n == 0 ? left : String(repeating: " ", count: column)) + part + "\n"
             }
         }
         return out
     }
 
     private func describe(_ p: Event.Process) -> [String] {
-        [bold(printable(p.name)) + ", pid \(p.pid)" + (p.running ? "" : " (already exited)")]
-            + (p.path.map { [short($0)] } ?? []) + (p.signature.map { [printable($0)] } ?? [])
+        let file = ((p.path ?? p.name) as NSString).lastPathComponent
+        return [bold(printable(p.name)) + ", pid \(p.pid)" + (p.running ? "" : " (already exited)")]
+            + (lookAlikes(in: p.name + " " + file).map { ["Careful: this name has \($0)."] } ?? [])
+            + (p.path.map { [short($0)] } ?? [])
+            + (p.confirmed || p.path == nil ? [] : ["Path from the log only: the process was gone before askedby could check it."])
+            + (p.signature.map { [printable($0)] } ?? [])
+            + (p.signature != nil && isInterpreter(file) ? ["The signature is that of \(printable(file)). It says nothing about the script that it runs."] : [])
     }
 
-    /// One line for `watch` when there is news about a prompt that was already shown.
+    /// For `watch`, when there is news about a prompt that was already shown.
     public func updateLine(_ e: Event) -> String {
+        let when = "\(clock(e.answer?.time ?? e.time))  \(printable(e.serviceName))"
+        if e.attribution == .refused { return wrap("\(when): \(bold("disregard the names above.")) \(printable(e.askedByNote ?? ""))", to: 80).joined(separator: "\n") + "\n" }
         let news = e.answer?.text ?? "held back by macOS, for example because the screen is locked"
-        return "\(clock(e.answer?.time ?? e.time))  \(printable(e.serviceName)), asked by \(printable(e.askedBy?.name ?? "unknown")): \(bold(news))\n"
+        return wrap("\(when), asked by \(printable(e.askedBy?.name ?? "unknown")): \(bold(news))", to: 80).joined(separator: "\n") + "\n"
     }
+}
+
+/// Breaks at spaces. Lines after the first get the indentation of the first, plus two.
+public func wrap(_ text: String, to width: Int) -> [String] {
+    func columns(_ s: String) -> Int { s.replacingOccurrences(of: "\u{1B}\\[[0-9]m", with: "", options: .regularExpression).count }
+    if columns(text) <= width { return [text] }
+    let indent = String(text.prefix { $0 == " " || $0 == "└" }.map { _ in " " }) + (text.hasPrefix(" ") || text.hasPrefix("└") ? "  " : "")
+    var lines: [String] = [], line = String(text.prefix { $0 == " " }), isEmpty = true
+    for word in text.drop(while: { $0 == " " }).split(separator: " ", omittingEmptySubsequences: false) {
+        if !isEmpty, columns(line) + 1 + columns(String(word)) > width { lines.append(line); line = indent; isEmpty = true }
+        line += (isEmpty ? "" : " ") + word
+        isEmpty = false
+    }
+    return lines + [line]
 }
 
 /// "30s", "5m", "1h", "2d" in seconds.

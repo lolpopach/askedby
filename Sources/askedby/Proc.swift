@@ -25,17 +25,29 @@ struct Proc {
         name = path.map { ($0 as NSString).lastPathComponent } ?? short
     }
 
-    /// The process that had this pid at `time`, unless it has exited since or has become another program.
-    static func at(_ time: Date, pid: Int32, path: String?) -> Proc? {
-        guard let p = Proc(pid), p.start <= time else { return nil }
-        guard let path, let now = p.path else { return path == nil ? p : nil }
-        return same(path, now) ? p : nil
+    /// What the kernel says about a pid and a path from the log.
+    enum Check {
+        case same(Proc)
+        /// It has exited, or its file is gone and the kernel has no path any more.
+        case cannotCheck
+        /// The same process, but another program.
+        case differs(String)
     }
 
-    /// The log and the kernel can spell one path differently: /tmp is a link to /private/tmp.
+    /// Does the process that had this pid at `time` run the program that the log names?
+    static func check(_ time: Date, pid: Int32, path: String) -> Check {
+        guard let p = Proc(pid), p.start <= time, let now = p.path else { return .cannotCheck }
+        return same(path, now) ? .same(p) : .differs(now)
+    }
+
+    /// The log and the kernel can spell one path differently: /tmp is a link to /private/tmp, and the data volume has two names.
     static func same(_ a: String, _ b: String) -> Bool {
-        func strip(_ s: String) -> Substring { s.hasPrefix("/private/") ? s.dropFirst(8) : s[...] }
-        return strip(a) == strip(b)
+        func strip(_ s: String) -> Substring {
+            var s = s[...]
+            for prefix in ["/System/Volumes/Data", "/private"] where s.hasPrefix(prefix + "/") { s = s.dropFirst(prefix.count) }
+            return s
+        }
+        return Array(strip(a).utf8) == Array(strip(b).utf8)
     }
 
     /// argv as the process sees it. A process can rewrite it; `path` cannot be faked.
@@ -59,8 +71,6 @@ struct Proc {
         return args
     }
 
-    var step: Event.Step { Captured(self).step }
-
     /// This process and everything above it, outermost first, without launchd.
     var ancestry: [Proc] {
         var list = [self]
@@ -68,11 +78,22 @@ struct Proc {
         return list.reversed()
     }
 
+    /// From `struct proc_uniqidentifierinfo`, flavor PROC_PIDUNIQIDENTIFIERINFO.
+    private var unique: [UInt8]? {
+        var buffer = [UInt8](repeating: 0, count: 56)
+        return proc_pidinfo(pid, 17, 0, &buffer, Int32(buffer.count)) == 56 ? buffer : nil
+    }
+
     /// LC_UUID of the main executable.
-    var uuid: String? {
-        var buffer = [UInt8](repeating: 0, count: 56) // struct proc_uniqidentifierinfo, flavor PROC_PIDUNIQIDENTIFIERINFO
-        guard proc_pidinfo(pid, 17, 0, &buffer, Int32(buffer.count)) == 56 else { return nil }
-        return buffer.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)).uuidString }
+    var uuid: String? { unique?.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)).uuidString } }
+
+    /// Changes when a pid is used again and when a process starts another program.
+    var version: Int32? { unique?.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 32, as: Int32.self) } }
+
+    var user: uid_t? {
+        var info = proc_bsdshortinfo()
+        let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
+        return proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size ? info.pbsi_uid : nil
     }
 
     /// Live processes that macOS counts as part of `app`, without the app itself.
@@ -102,5 +123,9 @@ struct Captured {
     let proc: Proc
     let arguments: [String]?
     init(_ proc: Proc) { self.proc = proc; arguments = proc.arguments }
-    var step: Event.Step { Event.Step(pid: proc.pid, name: proc.name, path: proc.path, command: arguments.map(maskSecrets)) }
+
+    /// `full`: every argument, with likely secrets masked. Otherwise only the program, script and subcommands.
+    func step(full: Bool) -> Event.Step {
+        Event.Step(pid: proc.pid, name: proc.name, path: proc.path, command: arguments.map { full ? maskSecrets($0) : summarize($0, program: proc.path) })
+    }
 }
