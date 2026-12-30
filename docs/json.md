@@ -23,8 +23,8 @@ An event:
 
 | Field | Meaning |
 |---|---|
-| `id` | the same request has the same id in the history, in the log and in `watch` |
-| `kind` | `prompt`: macOS logged a prompt. `maybe`: no stored answer, but the proof is gone from the log. `check`: answered silently (only with `--all`). `local-network`: traffic was blocked, a prompt may have been shown |
+| `id` | the same request has the same id in the history, in the log and in `watch`. macOS can use an id again later, for example after a restart: then `time` tells them apart. An id that ends in `/-` belongs to a log line that names no request |
+| `kind` | `prompt`: macOS logged a prompt. `maybe`: it was not answered silently, but there is no line that proves a prompt. `check`: answered silently (only with `--all`). `local-network`: traffic was blocked, a prompt may have been shown |
 | `time` | when the process asked |
 | `service`, `serviceName` | `kTCCServiceSystemPolicyDocumentsFolder`, `Documents folder` |
 | `attribution` | `proven`: log lines with the id of this request name the processes or give the pid of the one that asked. `missing`: they are not in the log. `refused`: they cannot be trusted, and no process is named, now or later |
@@ -37,7 +37,8 @@ An event:
 | `candidates` | `local-network` only: `pid`, `name` and `path` of processes that ran as part of the app when `askedby` looked. Not evidence |
 | `allow` | completes "The app can …" |
 | `settings` | page in System Settings > Privacy & Security |
-| `answer` | `value` and `reason` as macOS logs them, `text` in words, and `time`. Missing if none was logged, or if nobody was listening when it came |
+| `answer` | `value` and `reason` as macOS logs them, `text` in words, and `time`. Only from a log line with the id of this request; for Automation, which has none, only if no other request shared its place in the log. Missing if there is no such line, if two of them disagree, or if a prompt was shown and the reason is not that a person answered |
+| `startSeen` | `true`: the first line of the request was seen |
 | `delayed` | macOS held the prompt back |
 | `count` | `local-network` only: number of blocks in the log. Missing in the history and with `watch` |
 | `unreadable` | up to 3 log lines that could not be trusted |
@@ -60,6 +61,6 @@ An event:
 | `processes` | the recorder and its `log stream`: `pid`, `cpuSeconds`, `memoryBytes`, `wakeups` |
 | `records`, `oldestRecord`, `historyBytes`, `historyPath` | the history |
 
-The history has one event per line in the format above. Lines with the same `id` belong together, and a refusal wins. A line whose `kind` this version does not know is kept.
+The history has one event per line in the format above. Lines with the same `id` belong together, except when the id was used again: after a restart, after a new start of the request, or more than 24 hours later. A refusal wins, and what two lines disagree about is dropped. A line whose `kind` this version does not know is kept.
 
 `askedby permissions --json` prints the table in [services.json](../Sources/AskedbyCore/services.json).
