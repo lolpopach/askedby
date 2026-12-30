@@ -17,17 +17,17 @@ Times are ISO 8601 in UTC with milliseconds.
 | `promptLinesSince` | oldest log line that can prove a prompt. Missing if there is none or the log was not read |
 | `events` | list of events, oldest first |
 
-`askedby watch --json` prints one event per line. When there is news about a prompt (an answer, macOS held it back, or later lines make it unclear who asked), the event is printed again with the same `id` and the new values.
+`askedby watch --json` prints one event per line. When there is news about a prompt (an answer, macOS held it back, or later lines make it unclear who asked), the event is printed again with the same `id` and the new values. The last one replaces all before it: with `attribution` `refused`, a name or an answer that was printed earlier does not count any more.
 
 An event:
 
 | Field | Meaning |
 |---|---|
 | `id` | the same request has the same id in the history, in the log and in `watch`. macOS can use an id again later, for example after a restart: then `time` tells them apart. An id that ends in `/-` belongs to a log line that names no request |
-| `kind` | `prompt`: macOS logged a prompt. `maybe`: it was not answered silently, but there is no line that proves a prompt. `check`: answered silently (only with `--all`). `local-network`: traffic was blocked, a prompt may have been shown |
+| `kind` | `prompt`: macOS logged a prompt. `maybe`: it was not answered silently, but there is no line that proves a prompt, or it came while so much was logged that lines may be missing. `check`: answered silently (only with `--all`). `local-network`: traffic was blocked, a prompt may have been shown |
 | `time` | when the process asked |
-| `service`, `serviceName` | `kTCCServiceSystemPolicyDocumentsFolder`, `Documents folder` |
-| `attribution` | `proven`: log lines with the id of this request name the processes or give the pid of the one that asked. `missing`: they are not in the log. `refused`: they cannot be trusted, and no process is named, now or later |
+| `service`, `serviceName` | `kTCCServiceSystemPolicyDocumentsFolder`, `Documents folder`. `unknown permission` if log lines disagree about it |
+| `attribution` | `proven`: log lines with the id of this request name the processes or give the pid of the one that asked. `missing`: they are not in the log. `refused`: they cannot be trusted, for example because a second request used the same activity, and no process is named, now or later |
 | `askedBy` | the process that asked. Only with `proven`; else `askedByNote` says why it is missing |
 | `blamed` | the app macOS holds responsible and names in the prompt |
 | `grantee` | the bundle id or path that the answer is stored under |
@@ -37,7 +37,7 @@ An event:
 | `candidates` | `local-network` only: `pid`, `name` and `path` of processes that ran as part of the app when `askedby` looked. Not evidence |
 | `allow` | completes "The app can …" |
 | `settings` | page in System Settings > Privacy & Security |
-| `answer` | `value` and `reason` as macOS logs them, `text` in words, and `time`. Only from a log line with the id of this request; for Automation, which has none, only if no other request shared its place in the log. Missing if there is no such line, if two of them disagree, or if a prompt was shown and the reason is not that a person answered |
+| `answer` | `value` and `reason` as macOS logs them, `text` in words, and `time`. Only from a log line with the id of this request, so never for Automation, which has none. Missing if there is no such line, if two of them disagree, if lines may have been lost, or if a prompt was shown and the reason is not that a person answered |
 | `startSeen` | `true`: the first line of the request was seen |
 | `delayed` | macOS held the prompt back |
 | `count` | `local-network` only: number of blocks in the log. Missing in the history and with `watch` |
