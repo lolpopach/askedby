@@ -215,7 +215,8 @@ default:
     let inspector = Inspector(fullArguments: showsArguments)
     for r in correlator.requests where all ? r.service != nil : r.kind != .check {
         // The recorder looked while the process was there. Now it may have become another program.
-        list.merge(list[r.id].map { $0.attribution != .missing } ?? false ? Event(r) : inspector.event(r))
+        let plain = Event(r)
+        list.merge(list.known(plain).map { $0.attribution != .missing } ?? false ? plain : inspector.event(r))
     }
     for b in correlator.blocks where all || b.bundleID != nil { list.merge(inspector.event(b)) }
     let events = list.events.sorted { $0.time < $1.time }, dropped = correlator.dropped + (recorder?.dropped ?? 0)

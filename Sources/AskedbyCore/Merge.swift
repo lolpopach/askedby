@@ -1,67 +1,88 @@
+import Darwin
 import Foundation
+
+/// When this Mac was started. After that, macOS uses the same ids again.
+private let lastBoot: Date = {
+    var t = timeval(), size = MemoryLayout<timeval>.size
+    return sysctlbyname("kern.boottime", &t, &size, nil, 0) == 0 ? Date(timeIntervalSince1970: Double(t.tv_sec)) : .distantPast
+}()
 
 /// Events by id. Nothing else joins two events: not the time, the permission or the process.
 public struct EventList {
-    public private(set) var events: [Event] = []
-    private var index: [String: Int] = [:]
-    /// By activity: requests with a message id, and leftovers whose message id was lost.
-    private var complete: [Substring: [Int]] = [:], leftover: [Substring: Int] = [:]
+    /// nil: left out, because the same request is there in full.
+    private(set) var slots: [Event?] = []
+    public var events: [Event] { slots.compactMap { $0 } }
+    private let bootedAt: Date
+    private var index: [String: [Int]] = [:]
+    /// By activity: requests with a message id, and lines that nobody can tie to one.
+    private var complete: [Substring: [Int]] = [:], loose: [Substring: [Int]] = [:]
 
-    public init(_ events: [Event] = []) { events.forEach { merge($0) } }
+    public init(_ events: [Event] = [], bootedAt: Date? = nil) { self.bootedAt = bootedAt ?? lastBoot; events.forEach { merge($0) } }
 
-    public subscript(id: String) -> Event? { index[id].map { events[$0] } }
+    /// What is known about this very request, not about another one that had the same id.
+    public func known(_ event: Event) -> Event? { position(of: event).flatMap { slots[$0] } }
 
-    func position(of id: String) -> Int? { index[id] }
+    /// Only the one nearest in time: what lies between two requests with the same id belongs to neither for certain.
+    func position(of event: Event) -> Int? {
+        if event.id.hasSuffix("/-") { return loose[activity(event), default: []].first { isSameLine(event, slots[$0]!) } }
+        return index[event.id]?.min { abs(slots[$0]!.time.timeIntervalSince(event.time)) < abs(slots[$1]!.time.timeIntervalSince(event.time)) }
+            .flatMap { slots[$0]!.isSameRequest(event, bootedAt: bootedAt) ? $0 : nil }
+    }
 
-    /// `<tccd's pid>.<activity>/<message id, or - if it was lost>`. Another tccd's activity is another one.
-    private func parts(_ id: String) -> (activity: Substring, hasNoID: Bool) { (id.prefix { $0 != "/" }, id.hasSuffix("/-")) }
+    /// `<tccd's pid>.<activity>/<message id>`, or `<tccd's pid>.<activity>-<time>/-` for a line that nothing ties to a request.
+    private func activity(_ event: Event) -> Substring { event.id.prefix { $0 != "/" && $0 != "-" } }
 
     /// Returns the merged event when it says something new.
     @discardableResult
-    public mutating func merge(_ event: Event) -> Event? {
-        // An id can come back after a restart of the Mac. A day apart it is another request.
-        func near(_ i: Int) -> Bool { abs(events[i].time.timeIntervalSince(event.time)) < 86400 }
-        if let i = index[event.id], near(i) {
-            let merged = events[i].adding(event)
-            if merged == events[i] { return nil }
-            events[i] = merged
-            return merged
+    public mutating func merge(_ event: Event) -> Event? { place(event).news }
+
+    /// `at` is nil if the event is left out.
+    mutating func place(_ event: Event) -> (at: Int?, news: Event?) {
+        if let i = position(of: event) {
+            if event.id.hasSuffix("/-") { return (i, nil) }
+            let old = slots[i]!, merged = old.adding(event)
+            slots[i] = merged
+            return (i, merged == old ? nil : merged)
         }
-        // Leftovers of a request that is there in full are not another request. They are left out, not joined. One activity can hold
-        // several requests, so only if nothing speaks against it: a refusal or a prompt never disappears.
-        func isLeftover(_ rest: Event, of whole: Event) -> Bool {
-            rest.attribution == .missing && abs(rest.time.timeIntervalSince(whole.time)) < 5
-                && (rest.service == whole.service || rest.service == Event.unknownService) && (rest.kind != .prompt || whole.kind == .prompt)
-        }
-        let (activity, hasNoID) = parts(event.id)
         if event.kind != .localNetwork {
-            if hasNoID, let all = complete[activity], all.contains(where: { isLeftover(event, of: events[$0]) }) { return nil }
-            if !hasNoID, let i = leftover[activity], isLeftover(events[i], of: event) {
-                index[events[i].id] = nil
-                leftover[activity] = nil
-                add(event, at: i)
-                return event
+            let activity = activity(event)
+            if event.id.hasSuffix("/-") {
+                if complete[activity, default: []].contains(where: { isLeftover(event, of: slots[$0]!) }) { return (nil, nil) }
+            } else {
+                let gone = loose[activity, default: []].filter { isLeftover(slots[$0]!, of: event) }
+                if !gone.isEmpty { loose[activity]!.removeAll { gone.contains($0) } }
+                for i in gone { index[slots[i]!.id] = nil; slots[i] = nil }
             }
         }
-        events.append(event)
-        add(event, at: events.count - 1)
-        return event
+        slots.append(event)
+        add(event, at: slots.count - 1)
+        return (slots.count - 1, event)
+    }
+
+    /// Lines that nobody can tie to a request, next to one that is there in full, are not another request. They are left out, not
+    /// joined, and only if nothing speaks against it: a refusal or a prompt never disappears.
+    private func isLeftover(_ rest: Event, of whole: Event) -> Bool {
+        rest.attribution == .missing && abs(rest.time.timeIntervalSince(whole.time)) < 5
+            && (rest.service == whole.service || rest.service == Event.unknownService) && (rest.kind != .prompt || whole.kind == .prompt)
+    }
+
+    /// `log stream` and `log show` give the same line times that are a few microseconds apart.
+    private func isSameLine(_ a: Event, _ b: Event) -> Bool {
+        abs(a.time.timeIntervalSince(b.time)) < 0.01 && a.service == b.service && a.kind == b.kind && a.delayed == b.delayed && a.blamed?.pid == b.blamed?.pid
     }
 
     private mutating func add(_ event: Event, at i: Int) {
-        events[i] = event
-        index[event.id] = i
+        index[event.id, default: []].append(i)
         guard event.kind != .localNetwork else { return }
-        let (activity, hasNoID) = parts(event.id)
-        if hasNoID { leftover[activity] = i } else { complete[activity, default: []].append(i) }
+        if event.id.hasSuffix("/-") { loose[activity(event), default: []].append(i) } else { complete[activity(event), default: []].append(i) }
     }
 
     /// Keeps the newest.
     public mutating func keep(last n: Int) {
-        guard events.count > n else { return }
-        events.removeFirst(events.count - n)
-        (index, complete, leftover) = ([:], [:], [:])
-        for (i, e) in events.enumerated() { add(e, at: i) }
+        guard slots.count > n else { return }
+        slots = events.suffix(n)
+        (index, complete, loose) = ([:], [:], [:])
+        for (i, e) in slots.enumerated() { add(e!, at: i) }
     }
 }
 

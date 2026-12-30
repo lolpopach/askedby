@@ -66,9 +66,9 @@ extension Request {
     }
 
     @Test(arguments: [("documents-child", Int32(17496)), ("microphone-child", 14533)])
-    func promptIsStillFoundAfterTheShortLivedLinesExpired(name: String, asker: Int32) throws {
+    func promptIsStillFoundAsPossibleAfterTheShortLivedLinesExpired(name: String, asker: Int32) throws {
         let c = try fixture(name, dropping: ["AUTHREQ_"])
-        #expect(c.requests.filter { $0.kind == .prompt }.map { $0.asker?.pid } == [asker])
+        #expect(c.requests.filter { $0.kind == .maybe && $0.delayed }.map { $0.asker?.pid } == [asker])
         #expect(c.oldestPromptLine == nil)
     }
 
@@ -105,7 +105,11 @@ extension Request {
         #expect(late.id == asked.id && late.asker == nil && late.kind == .prompt)
         #expect(Renderer(color: false, home: "").text(Event(late)).contains("can appear"))
         let list = EventList([named(asked), named(late)])
-        #expect(list.events.count == 1 && list.events[0].askedBy?.pid == 14533 && list.events[0].answer?.text == "allowed, by the user")
+        #expect(list.events.count == 1 && list.events[0].askedBy?.pid == 14533)
+        // When this was recorded, macOS had already dropped the line that has the answer and the id.
+        #expect(list.events[0].answer == nil)
+        c.ingest(LogEntry(time: asked.time.addingTimeInterval(6 * 3600 + 1.7), process: tccd, pid: tccdPid, thread: 9_008_963, activity: 26_013_585, message: ThirdReview.result("14533.1", 2, 2)))
+        #expect(EventList([named(asked), named(late)]).events.map { $0.answer?.text } == ["allowed, by the user"])
     }
 
     @Test func silentChecksAreNotPrompts() throws {
@@ -191,9 +195,10 @@ extension Request {
 @Suite struct Correlation {
     @Test func twoPromptsAtOnceStayApart() {
         let c = Correlator()
-        let a = promptLines(child: "/bin/a", id: "614.1"), b = promptLines(child: "/bin/b", id: "614.2")
+        func all(_ child: String, _ id: String) -> [String] { [ThirdReview.request(id, "kTCCServiceSystemPolicyDocumentsFolder", tool: 20)] + promptLines(child: child, id: id) }
+        let a = all("/bin/a", "614.1"), b = all("/bin/b", "614.2")
         for (x, y) in zip(a, b) { c.ingest(entry(x, thread: 1, activity: 1)); c.ingest(entry(y, thread: 2, activity: 2)) }
-        c.ingest(entry("AUTHREQ_RESULT: msgID=614.2, authValue=2, authReason=2, authVersion=1, desired_auth=0, error=(null),", at: 3000, thread: 9, activity: 2))
+        c.ingest(entry("AUTHREQ_RESULT: msgID=614.2, authValue=2, authReason=2, authVersion=1, desired_auth=0, error=(null),", at: 3000, thread: 2, activity: 2))
         #expect(c.requests.map { $0.asker?.path } == ["/bin/a", "/bin/b"])
         #expect(c.requests.map { $0.result?.value } == [nil, 2])
     }
@@ -210,8 +215,9 @@ extension Request {
         #expect(c.requests.map(\.kind) == [.check])
     }
 
-    /// Someone clicks Allow and runs askedby minutes later: the AUTHREQ lines are gone, the others are not.
-    @Test(arguments: [(2, 2, 30.0, Request.Kind.prompt), (0, 2, 30, .prompt), (0, 13, 30, .maybe), (1, 0, 0.01, .check), (0, 5, 0.01, .check)])
+    /// Someone clicks Allow and runs askedby minutes later: the AUTHREQ lines are gone, the others are not. The answer without an
+    /// id could be that of another request, so all it says is whether macOS answered at once.
+    @Test(arguments: [(2, 2, 30.0, Request.Kind.maybe), (0, 2, 30, .maybe), (0, 13, 30, .maybe), (1, 0, 0.01, .check), (0, 5, 0.01, .check)])
     func answeredPromptsAreFoundAfterTheProofExpired(value: Int, reason: Int, delay: Double, kind: Request.Kind) {
         let c = feed(["REQUEST_MSG: msgID=614.1, msg={\n\tservice=\"kTCCServiceSystemPolicyDocumentsFolder\"\n\tfunction=\"TCCAccessRequest\"\n\tX={\n\t\tTCCD_MSG_CREDENTIAL_AUTHENTICATOR_AUDIT_TOKEN_KEY={pid:20, auid:501, euid:501}\n\t}\n}",
                       "AttributionChain: responsible=\(party("t", 10, "/bin/t", responsible: true)), accessing=\(party("tool", 20, "/bin/tool")), requesting=\(sandboxd),",
@@ -219,7 +225,7 @@ extension Request {
         c.ingest(entry("REPLY_MSG: msg={\n\tprompt_type=1 (0x1)\n\tauth_value=\(value) (0x0)\n\tauth_version=1 (0x1)\n\tauth_reason=\(reason) (0x0)\n}", at: delay))
         #expect(c.requests.map(\.kind) == [kind])
         #expect(c.requests.first?.asker?.pid == 20)
-        #expect(c.requests.first?.result?.value == value)
+        #expect(c.requests.first?.result == nil)
     }
 
     @Test func forgettingKeepsOpenPrompts() {

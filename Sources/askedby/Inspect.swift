@@ -29,7 +29,9 @@ struct Inspector {
             // It was right when it was captured, so it has started another program since.
             case .differs(let now): if known == nil { conflict = "the log names \(p.path) for pid \(p.pid), but that process runs \(now)." }
             }
-            return Event.Process(name: displayName(p.path), pid: p.pid, path: p.path, identifier: p.identifier, running: live != nil,
+            // It started its own file again since it was captured: not the process that asked any more.
+            let isRunning = live != nil && (known == nil || known!.version == live!.version)
+            return Event.Process(name: displayName(p.path), pid: p.pid, path: p.path, identifier: p.identifier, running: isRunning,
                                  confirmed: live != nil || known != nil, signature: live.map { signatures.of(known ?? $0) } ?? signatures.of(exited: p.path))
         }
         switch r.verdict {

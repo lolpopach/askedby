@@ -63,9 +63,9 @@ private final class Folder {
     /// The message id is lost with the first lines. What is left must not look like a second prompt, and must not take a name.
     @Test func leftoversOfAKnownRequestAreLeftOut() {
         let whole = prompt(id: 1), c = Correlator()
-        c.ingest(entry("AttributionChain: \(Scene(shape: .viaDaemon, app: Party(identifier: "a", pid: 1, path: "/a"), tool: Party(identifier: "b", pid: 2, path: "/b")).chain)", activity: 1))
+        c.ingest(entry(Scene(shape: .viaDaemon, app: Party(identifier: "a", pid: 1, path: "/a"), tool: Party(identifier: "b", pid: 2, path: "/b")).lines { $0 }[4], activity: 1))
         let rest = Event(c.requests[0])
-        #expect(rest.id.hasSuffix(".1/-") && rest.attribution == .missing)
+        #expect(rest.id.hasSuffix("/-") && rest.attribution == .missing)
         #expect(EventList([whole, rest]).events == [whole])
         #expect(EventList([rest, whole]).events == [whole])
         var refused = rest
@@ -88,7 +88,7 @@ private final class Folder {
             for i in 0..<40 { promptLines(child: child, id: "614.\(i)").forEach { c.ingest(entry($0, at: jump + Double(i) * 0.01, activity: UInt64(i + 1))) } }
         }
         let list = EventList(c.requests.map(named))
-        #expect(c.requests.count == 40 && list.events.count == 40)
+        #expect(c.requests.count == 80 && list.events.count == 40)
         #expect(list.events.allSatisfy { $0.attribution == .refused && $0.askedBy == nil }, "two programs under one id: nobody is named")
     }
 }
@@ -103,7 +103,7 @@ private final class Folder {
     }
 
     @Test func aMissedAnswerIsNotCalledPending() {
-        #expect(r.text(prompt()).contains("none logged so far"))
+        #expect(r.text(prompt()).contains("not recorded so far"))
         #expect(r.text(prompt(), now: start, waiting: false).contains("not recorded"))
     }
 }

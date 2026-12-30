@@ -38,8 +38,8 @@ import Testing
     }
 
     @Test func aMessageIDThatIsUsedAgainDoesNotAnswerTheFirstPrompt() {
-        let c = feed(promptLines())
-        func result(_ value: Int, _ activity: UInt64) { c.ingest(entry("AUTHREQ_RESULT: msgID=614.1, authValue=\(value), authReason=2, authVersion=1, desired_auth=0, error=(null),", at: 60, activity: activity)) }
+        let c = feed([ThirdReview.request("614.1", "kTCCServiceSystemPolicyDocumentsFolder", tool: 20)] + promptLines())
+        func result(_ value: Int, _ activity: UInt64) { c.ingest(entry("AUTHREQ_RESULT: msgID=614.1, authValue=\(value), authReason=2, authVersion=1, desired_auth=0, error=(null),", at: 52, activity: activity)) }
         c.ingest(entry(Self.request("614.1"), at: 50, activity: 2))
         result(0, 2)
         #expect(c.requests.map { $0.result?.value } == [nil, 0])

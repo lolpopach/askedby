@@ -74,7 +74,7 @@ public struct Renderer {
         rows.append(("undo", e.settings.map { ["System Settings > Privacy & Security > \(printable($0))"] + (knowsSettings ? [] : ["This is the name on macOS 27. It may be named differently on your macOS."]) }
             ?? ["askedby does not know the settings page for this permission."]))
         if let a = e.answer { rows.append(("answer", [printable(a.text)])) }
-        else if e.kind == .prompt { rows.append(("answer", [waiting ? "none logged so far" : "not recorded"])) }
+        else if e.kind == .prompt || e.kind == .maybe { rows.append(("answer", [waiting && e.kind == .prompt ? "not recorded so far" : "not recorded"])) }
         switch e.kind {
         case .maybe: rows.append(("note", ["macOS had no stored answer, so it may have prompted. The log line that would prove it is missing: macOS may drop those within minutes."]))
         case .localNetwork: rows.append(("note", [(e.count.map { "Blocked \($0) time\($0 == 1 ? "" : "s"). " } ?? "") + "macOS does not log whether it showed a prompt."]))

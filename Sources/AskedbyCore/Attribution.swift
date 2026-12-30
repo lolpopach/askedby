@@ -172,24 +172,26 @@ func parseSubject(_ line: WholeLine) -> Parsed<Subject> {
 
 /// What macOS logged about one message. Grows line by line; a doubt never goes away.
 ///
-/// `tied`: the line has the id of the message. Lines without one come from the same thread and activity, but may belong to
-/// another message if lines were lost. They can raise a doubt, and never prove anything alone.
+/// `tied`: the line has the id of the message. Lines without one count only while the request `isAlone`, see `Correlator`.
 struct Evidence {
     private(set) var doubt: String?
     /// Lines that raised a doubt, for the reader.
     private(set) var lines: [String] = []
+    /// nil if lines contradict each other.
     private(set) var service: String?
     private(set) var grantee: String?
-    /// Automation: another app is the object, and tccd also logs that app's own chain.
-    private(set) var isIndirect = false
+    /// No other request was ever in the same thread and activity, and the log has the beginning of this one.
+    var isAlone = false
+    /// Another app is the object, and tccd also logs that app's own chain.
+    var isAutomation: Bool { hasTiedService && service == "kTCCServiceAppleEvents" }
     private var chains: [(chain: Chain, tied: Bool)] = []
-    private var subject: Subject?, hasTiedSubject = false, hasTiedService = false
+    private var subject: Subject?, hasTiedSubject = false, hasTiedService = false, servicesDiffer = false
     /// The pid in front of the message id: the process that asked tccd.
     private var client: Int32?
     /// From `REQUEST_MSG`: the process that touched the protected thing, and the app that would be controlled.
     private var request: (accessor: Int32?, object: Int32?)?
 
-    private static let contradiction = "log lines contradict each other."
+    static let contradiction = "log lines contradict each other."
 
     mutating func doubt(_ why: String, _ line: String) {
         doubt = doubt ?? why
@@ -205,15 +207,32 @@ struct Evidence {
 
     mutating func message(id: String) { client = id.split(separator: ".").first.flatMap { Int32($0) } }
 
-    mutating func service(_ name: String?, tied: Bool, _ line: String) {
-        guard let name else { return }
-        if let service, service != name { doubt(Self.contradiction, line) }
-        service = service ?? name
+    // The next three return false for a line without an id that contradicts what is known: it is from another request.
+
+    @discardableResult
+    mutating func service(_ name: String?, tied: Bool, _ line: String) -> Bool {
+        guard let name else { return true }
+        if let service, service != name {
+            if !tied { return false }
+            servicesDiffer = true; doubt(Self.contradiction, line)
+        }
+        service = servicesDiffer ? nil : name
         if tied { hasTiedService = true }
-        if name == "kTCCServiceAppleEvents" { isIndirect = true }
+        return true
     }
 
-    mutating func indirect() { isIndirect = true }
+    /// Another request was in the same place. What came from lines without an id may be about that one.
+    mutating func leave() {
+        guard isAlone else { return }
+        var before = false
+        if case .proven = verdict { before = true }
+        isAlone = false
+        chains.removeAll { !$0.tied }
+        if !hasTiedSubject { subject = nil; grantee = nil }
+        if !hasTiedService { service = nil }
+        // A name that was already shown has to be taken back.
+        if before, case .missing = verdict { doubt = "the log lines of two requests cannot be told apart." }
+    }
 
     /// `REQUEST_MSG`, a list of `key=value` lines. Text in it can hold line breaks and quotes, so a key that appears twice is no key.
     mutating func request(_ whole: WholeLine, _ line: String) {
@@ -232,38 +251,54 @@ struct Evidence {
         let named = [pid("target_token"), pid("TCCD_MSG_CREDENTIAL_AUTHENTICATOR_AUDIT_TOKEN_KEY")].compactMap { $0 }
         if Set(named).count > 1 { doubt(Self.contradiction, line) }
         let new = (accessor: named.first, object: pid("indirect_object_token"))
-        if let request, request != new { doubt(Self.contradiction, line) }
-        request = request ?? new
-        if new.object != nil { isIndirect = true }
+        request = new
         let services = find("\n\tservice=\"", in: text)
         if services.count > 1 { doubt(twoReadings, line) }
         if let s = services.first { service(serviceName(string(text[(s + 11)...].prefix { $0 != 0x22 })), tied: true, line) }
     }
 
-    mutating func chain(_ text: WholeLine, tied: Bool, _ line: String) {
+    @discardableResult
+    mutating func chain(_ text: WholeLine, tied: Bool, _ line: String) -> Bool {
         switch parseChain(text) {
         case .refused(let why): doubt(why, line)
         case .ok(let new):
-            if let i = chains.firstIndex(where: { $0.chain == new }) { chains[i].tied = chains[i].tied || tied; return }
-            if chains.count == 8 { return doubt("too many log lines.", line) }
+            if let i = chains.firstIndex(where: { $0.chain == new }) { chains[i].tied = chains[i].tied || tied; return true }
+            if !tied {
+                let isTarget = isAutomation && new.asker == new.requesting
+                guard new.requesting.pid == client, isTarget || request?.accessor == nil || new.asker.pid == request?.accessor else { return false }
+                if !isAutomation, !chains.isEmpty { return false }
+            }
+            if chains.count == 8 { doubt("too many log lines.", line); return true }
             chains.append((new, tied))
         }
+        return true
     }
 
-    mutating func subject(_ text: WholeLine, tied: Bool, _ line: String) {
+    @discardableResult
+    mutating func subject(_ text: WholeLine, tied: Bool, _ line: String) -> Bool {
         switch parseSubject(text) {
         case .refused(let why): doubt(why, line)
         case .ok(let new):
+            if !tied, let known = subject?.blamed ?? chains.first?.chain.blamed, known != new.blamed { return false }
             if let subject, subject != new { doubt(Self.contradiction, line) }
             subject = new; grantee = new.grantee
             if tied { hasTiedSubject = true }
         }
+        return true
+    }
+
+    /// For a prompt that appears long after it was asked for. A line that says nothing about the app does not contradict either.
+    func isSameApp(_ prompting: String) -> Bool {
+        guard let app = subject?.blamed ?? chains.last?.chain.blamed, let (_, text) = WholeLine(prompting)?.split(", subject="),
+              let new = (text.before(", ") ?? text.before(",")).flatMap({ parseSubject($0).value }) else { return true }
+        return new.blamed == app
     }
 
     var verdict: Verdict {
         if let doubt { return .refused(doubt) }
         var chains = chains
-        let accessor = request?.accessor, object = request?.object
+        // Text in a request can imitate an object. Only Automation has one.
+        let isIndirect = isAutomation, accessor = request?.accessor, object = isIndirect ? request?.object : nil
         // The app that would be controlled describes itself first. It is not the one that asks, unless the ids say so.
         if isIndirect, let object, accessor != object { chains.removeAll { $0.chain.asker.pid == object && $0.chain.requesting.pid == object } }
         // One line is all there is, so its two mentions of the app have to agree. An app whose bundle id is not its signing identifier stays unnamed.

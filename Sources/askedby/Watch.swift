@@ -9,8 +9,9 @@ final class Watcher {
     private let correlator = Correlator()
     private let inspector: Inspector
     private var captured: [Int: [Captured]] = [:]
-    private var shown: [String: Event] = [:]
-    private var shownBlocks = Set<String>()
+    /// By `serial`, because an id can come back.
+    private var shown: [Int: Event] = [:]
+    private var shownBlocks = Set<ObjectIdentifier>()
     private var lines = 0
     /// The newest line, and the newest one of the kinds that macOS keeps for minutes.
     private var last: Date, lastLasting: LogEntry?
@@ -156,7 +157,7 @@ final class Watcher {
         lines += 1
         if lines % 500 == 0 { tidy(entry.time) }
         if entry.isFromNetworkAgent {
-            if let b = correlator.ingestBlock(entry), b.bundleID != nil, shownBlocks.insert(b.id).inserted {
+            if let b = correlator.ingestBlock(entry), b.bundleID != nil, shownBlocks.insert(ObjectIdentifier(b)).inserted {
                 var event = inspector.event(b)
                 event.count = nil // it has only just begun
                 emit(event, false)
@@ -166,32 +167,32 @@ final class Watcher {
         guard let r = correlator.ingest(entry) else { return }
         // First thing: a short-lived process may be gone a moment later.
         if all || r.canPrompt, captured[r.serial] == nil, let line = Inspector.capture(r) { captured[r.serial] = line }
-        if let old = shown[r.id] {
+        if let old = shown[r.serial] {
             var new = old.adding(Event(r))
             if old.attribution == .missing, case .proven = r.verdict { new = old.adding(inspector.event(r, captured: captured[r.serial])) }
-            if new != old { shown[r.id] = new; emit(new, true) }
-        } else if r.kind == .prompt || ((all || r.kind == .maybe) && r.result != nil) {
+            if new != old { shown[r.serial] = new; emit(new, true) }
+        } else if r.kind == .prompt || ((all || r.kind == .maybe) && r.isFinished) {
             show(r)
         }
     }
 
     private func show(_ r: Request) {
         let event = inspector.event(r, captured: captured[r.serial])
-        shown[r.id] = event
+        shown[r.serial] = event
         emit(event, false)
     }
 
     /// Live, the line that proves a prompt always comes. Here it can be gone, and no line will follow.
     private func finishBackfill() {
-        for r in correlator.requests where r.kind == .maybe && shown[r.id] == nil && last.timeIntervalSince(r.time) > 5 { show(r) }
+        for r in correlator.requests where r.kind == .maybe && shown[r.serial] == nil && last.timeIntervalSince(r.time) > 5 { show(r) }
     }
 
     /// Prompts can wait for hours, silent checks are finished at once.
     private func tidy(_ now: Date) {
-        correlator.forget(before: now.addingTimeInterval(-60), keep: { self.shown[$0.id] != nil && now.timeIntervalSince($0.time) < 86400 && $0.result == nil })
-        shownBlocks.formIntersection(correlator.blocks.map(\.id))
-        let alive = Set(correlator.requests.map(\.serial)), ids = Set(correlator.requests.map(\.id))
+        correlator.forget(before: now.addingTimeInterval(-60), keep: { self.shown[$0.serial] != nil && now.timeIntervalSince($0.time) < 86400 && $0.result == nil })
+        shownBlocks.formIntersection(correlator.blocks.map { ObjectIdentifier($0) })
+        let alive = Set(correlator.requests.map(\.serial))
         captured = captured.filter { alive.contains($0.key) }
-        shown = shown.filter { ids.contains($0.key) }
+        shown = shown.filter { alive.contains($0.key) }
     }
 }

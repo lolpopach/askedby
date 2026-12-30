@@ -55,8 +55,10 @@ public struct Event: Codable, Equatable, Sendable {
         case refused
     }
 
-    /// The same request has the same id wherever it was read.
+    /// The same request has the same id wherever it was read. After a restart of the Mac or of tccd an id can come back.
     public let id: String
+    /// The line with which the request begins was read, so `time` is exact.
+    public private(set) var startSeen: Bool?
     public var kind: Kind
     /// When the process asked.
     public var time: Date
@@ -101,6 +103,7 @@ public struct Event: Codable, Equatable, Sendable {
     /// With the processes as the log names them. `name` adds what the machine knows about them.
     public init(_ r: Request) {
         self.init(id: r.id, kind: [.prompt: .prompt, .maybe: .maybe, .check: .check][r.kind]!, time: r.time, service: r.service ?? Self.unknownService)
+        startSeen = r.startSeen ? true : nil
         delayed = r.delayed
         answer = r.result.map { Answer(value: $0.value, reason: $0.reason, time: r.time.addingTimeInterval(r.answerDelay)) }
         func look(_ p: Party) -> Process { Process(name: (p.path as NSString).lastPathComponent, pid: p.pid, path: p.path, identifier: p.identifier, running: false, confirmed: false, signature: nil) }
@@ -155,16 +158,45 @@ public struct Event: Codable, Equatable, Sendable {
         setAllow()
     }
 
+    private mutating func setService(_ name: String) {
+        service = name
+        serviceName = Service.find(name)?.name ?? name
+        settings = Service.find(name)?.settings
+        setAllow()
+    }
+
     private mutating func setAllow() {
         let s = Service.find(service)
         allow = targetIdentifier.flatMap { s?.targets?[$0] } ?? s?.allow.replacingOccurrences(of: "{target}", with: target ?? "another app")
     }
 
-    /// Puts two readings of the same request together. A refusal wins over everything, and names that differ are a refusal.
+    /// Can `new` be another reading of this request? The id has to be the same, and it has to be the same use of that id: until
+    /// the answer, or until a request begins with it again.
+    func isSameRequest(_ new: Event, bootedAt boot: Date) -> Bool {
+        guard id == new.id else { return false }
+        let (a, b) = time <= new.time ? (self, new) : (new, self), gap = b.time.timeIntervalSince(a.time)
+        if kind == .localNetwork { return gap < Correlator.blockGap }
+        // Times are kept in milliseconds.
+        if gap < 0.01 { return true }
+        if b.startSeen == true || (a.time < boot && b.time >= boot) { return false }
+        // Everything is logged within moments, except that a prompt can wait for hours. Then it has to be the same app, too.
+        if gap < 5 || a.answer?.time.map({ b.time <= $0 }) ?? false { return true }
+        return gap < 86400 && a.kind == .prompt && b.kind == .prompt && a.answer == nil && a.blamed != nil && a.blamed?.pid == b.blamed?.pid && a.blamed?.path == b.blamed?.path
+    }
+
+    /// Puts two readings of the same request together. A refusal wins over everything. If anything differs, all of it is refused,
+    /// because then these are two requests.
     public func adding(_ new: Event) -> Event {
         var e = self
-        if new.kind == .prompt { e.kind = .prompt }
-        if service != new.service { e.refuse("two readings of the log contradict each other.", []) }
+        if new.kind == .prompt { e.kind = .prompt } else if kind == .check { e.kind = new.kind }
+        if new.time < time || (new.startSeen == true && startSeen != true) { e.time = new.time }
+        e.startSeen = startSeen ?? new.startSeen
+        if service == Self.unknownService, new.service != service { e.setService(new.service) }
+        else if service != new.service, new.service != Self.unknownService {
+            e.setService(Self.unknownService)
+            e.refuse("two readings of the log contradict each other.", [])
+        }
+        if let a = answer, let b = new.answer, a.value != b.value || a.reason != b.reason { e.refuse("two readings of the log contradict each other.", []) }
         if new.attribution == .refused { e.refuse(String((new.askedByNote ?? "").dropFirst("cannot tell: ".count)), new.unreadable) }
         if e.attribution != .refused, kind != .localNetwork {
             func same(_ a: Process?, _ b: Process?) -> Bool { a == nil || b == nil || (a!.pid == b!.pid && a!.path == b!.path) }
@@ -176,9 +208,9 @@ public struct Event: Codable, Equatable, Sendable {
             } else if ancestry.isEmpty, !new.ancestry.isEmpty { e.ancestry = new.ancestry; e.ancestryNote = new.ancestryNote }
         }
         if kind == .localNetwork { e.blamed = blamed ?? new.blamed; if e.blamed != nil, blamed == nil { e.askedByNote = new.askedByNote } }
-        // If the two contradict each other, the new answer may be that of another request.
-        let contradict = e.attribution == .refused && attribution != .refused && new.attribution != .refused
-        if let a = new.answer, !contradict, answer?.value != a.value || answer?.reason != a.reason { e.answer = a }
+        // An answer of which nobody knows whose it is, is none. Once it is gone it does not come back.
+        if e.attribution != .refused { e.answer = answer ?? new.answer }
+        else if attribution != .refused || new.attribution != .refused || answer?.value != new.answer?.value || answer?.reason != new.answer?.reason { e.answer = nil }
         e.delayed = delayed || new.delayed
         e.count = [count, new.count].compactMap { $0 }.max()
         return e
