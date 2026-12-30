@@ -18,7 +18,7 @@ import Testing
     /// One program can cause thousands of requests per second. Time per line and memory have to stay the same, and what is given up is counted.
     @Test func requestsStayBounded() {
         let c = Correlator(limit: 500), start = Date()
-        for i in 0..<4000 { promptLines(id: "614.\(i)").forEach { c.ingest(entry($0, at: Double(i) * 0.001, activity: UInt64(i + 1))) } }
+        for i in 0..<4000 { wholePrompt(id: "614.\(i)").forEach { c.ingest(entry($0, at: Double(i) * 0.001, activity: UInt64(i + 1))) } }
         print("4,000 prompts: \(Int(Date().timeIntervalSince(start) * 1000)) ms")
         #expect(c.requests.count <= 500 && c.dropped == 4000 - c.requests.count)
         #expect(Date().timeIntervalSince(start) < 10)

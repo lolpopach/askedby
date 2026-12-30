@@ -124,9 +124,25 @@ public struct Event: Codable, Equatable, Sendable {
         blamed = app
         self.candidates = candidates
         askedByNote = "macOS does not log this for Local Network. It logs only the app it holds responsible."
-        if app == nil { askedByNote! += " That was pid \(b.pid)\(b.bundleID.map { " with the bundle id \($0)" } ?? ""), which has exited, so askedby could not check it." }
+        if app == nil { askedByNote! += " That was pid \(b.pid)\(Self.withBundleID(b.bundleID)), which has exited, so askedby could not check it." }
         setAllow()
     }
+    private static func withBundleID(_ id: String?) -> String { id.map { " with the bundle id \($0)" } ?? "" }
+
+    /// Local network: the bundle id came from a line that may be about another app. The app itself was found by its pid and UUID.
+    private mutating func dropBundleID(_ ids: [String?]) {
+        grantee = nil; blamed?.identifier = nil
+        for id in ids where id != nil { askedByNote = askedByNote?.replacingOccurrences(of: Self.withBundleID(id), with: "") }
+    }
+
+    /// What was shown and does not count any more must not come back in a quoted log line or in a reason.
+    private mutating func forgetNames(of old: Event) {
+        let people = [old.askedBy, old.blamed].compactMap { $0 }, paths = people.map(\.path) + [old.targetPath] + old.ancestry.map(\.path)
+        let names = (paths + people.flatMap { [$0.name, $0.identifier] } + [old.grantee, old.target, old.targetIdentifier]).compactMap { $0 }.filter { !$0.isEmpty }
+        unreadable.removeAll { line in names.contains { line.contains($0) } }
+        if let note = askedByNote, paths.contains(where: { $0.map { !$0.isEmpty && note.contains($0) } ?? false }) { askedByNote = "cannot tell: " + Self.contradiction }
+    }
+    private static let contradiction = "two readings of the log contradict each other."
 
     /// The only way to give an event names. `look` adds what the machine knows about a process.
     public mutating func name(_ proof: Proof, targetName: String?, look: (Party) -> Process) {
@@ -208,24 +224,28 @@ public struct Event: Codable, Equatable, Sendable {
         else if service == Self.unknownService, new.service != service { if attribution != .refused { e.setService(new.service) } }
         else if service != new.service, new.service != Self.unknownService {
             e.setService(Self.unknownService)
-            e.refuse("two readings of the log contradict each other.", [])
+            e.refuse(Self.contradiction, [])
         }
-        if let a = answer, let b = new.answer, a.value != b.value || a.reason != b.reason { e.refuse("two readings of the log contradict each other.", []) }
-        if new.attribution == .refused { e.refuse(String((new.askedByNote ?? "").dropFirst("cannot tell: ".count)), new.unreadable) }
+        if let a = answer, let b = new.answer, a.value != b.value || a.reason != b.reason { e.refuse(Self.contradiction, []) }
+        if new.attribution == .refused { e.refuse(String((new.askedByNote ?? "").dropFirst("cannot tell: ".count)), attribution == .refused ? [] : new.unreadable) }
         if e.attribution != .refused, kind != .localNetwork {
             func same(_ a: Process?, _ b: Process?) -> Bool { a == nil || b == nil || (a!.pid == b!.pid && a!.path == b!.path) }
-            if !same(askedBy, new.askedBy) || !same(blamed, new.blamed) || (targetPath != nil && new.targetPath != nil && targetPath != new.targetPath) { e.refuse("two readings of the log contradict each other.", []) }
+            if !same(askedBy, new.askedBy) || !same(blamed, new.blamed) || (targetPath != nil && new.targetPath != nil && targetPath != new.targetPath) { e.refuse(Self.contradiction, []) }
             else if attribution == .missing, new.attribution == .proven {
                 e.attribution = .proven
                 e.askedBy = new.askedBy; e.askedByNote = nil; e.blamed = new.blamed; e.grantee = new.grantee; e.target = new.target; e.targetIdentifier = new.targetIdentifier; e.targetPath = new.targetPath
                 e.ancestry = new.ancestry; e.ancestryNote = new.ancestryNote; e.allow = new.allow
             } else if ancestry.isEmpty, !new.ancestry.isEmpty { e.ancestry = new.ancestry; e.ancestryNote = new.ancestryNote }
         }
-        if kind == .localNetwork, grantee != new.grantee { e.grantee = nil } // see `Correlator.flood`
-        if kind == .localNetwork { e.blamed = blamed ?? new.blamed; if e.blamed != nil, blamed == nil { e.askedByNote = new.askedByNote } }
+        if kind == .localNetwork {
+            e.blamed = blamed ?? new.blamed
+            if e.blamed != nil, blamed == nil { e.askedByNote = new.askedByNote }
+            if grantee != new.grantee { e.dropBundleID([grantee, new.grantee]) } // see `Correlator.flood`
+        }
         // An answer of which nobody knows whose it is, is none. Once it is gone it does not come back.
         if e.attribution != .refused { e.answer = answer ?? new.answer }
         else if attribution != .refused || new.attribution != .refused || answer?.value != new.answer?.value || answer?.reason != new.answer?.reason { e.answer = nil }
+        if e.attribution == .refused { e.forgetNames(of: self); e.forgetNames(of: new) }
         e.dropImpossibleAnswer()
         e.delayed = delayed || new.delayed
         e.count = [count, new.count].compactMap { $0 }.max()

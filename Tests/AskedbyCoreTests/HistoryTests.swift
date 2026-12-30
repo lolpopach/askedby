@@ -8,7 +8,7 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
 /// A prompt that `child` caused, as the correlator finds it.
 private func prompt(_ after: TimeInterval = 0, child: String = "/opt/node", id: Int? = nil) -> Event {
     let c = Correlator(), activity = UInt64(id ?? Int(after * 10) + 1)
-    promptLines(child: child, id: "614.\(activity)").forEach { c.ingest(entry($0, at: after, activity: activity)) }
+    wholePrompt(child: child, id: "614.\(activity)").forEach { c.ingest(entry($0, at: after, activity: activity)) }
     return named(c.requests[0])
 }
 
@@ -85,11 +85,11 @@ private final class Folder {
     @Test func aClockThatJumpsBackNamesNobodyWrongly() {
         let c = Correlator()
         for (jump, child) in [(0.0, "/bin/a"), (-7200.0, "/bin/b")] {
-            for i in 0..<40 { promptLines(child: child, id: "614.\(i)").forEach { c.ingest(entry($0, at: jump + Double(i) * 0.01, activity: UInt64(i + 1))) } }
+            for i in 0..<40 { wholePrompt(child: child, id: "614.\(i)").forEach { c.ingest(entry($0, at: jump + Double(i) * 0.01, activity: UInt64(i + 1))) } }
         }
         let list = EventList(c.requests.map(named))
-        #expect(c.requests.count == 80 && list.events.count == 80)
-        #expect(list.events.allSatisfy { $0.kind == .prompt && $0.askedBy == nil }, "two programs under one id: nobody is named")
+        #expect(c.requests.filter { $0.kind == .prompt }.count == 80 && list.events.filter { $0.kind == .prompt }.count == 80)
+        #expect(list.events.allSatisfy { $0.askedBy == nil }, "two programs under one id: nobody is named")
     }
 }
 

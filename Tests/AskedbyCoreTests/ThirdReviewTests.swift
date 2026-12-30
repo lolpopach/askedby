@@ -47,12 +47,11 @@ import Testing
 
     @Test func aLifetimeOfAnIDEnds() {
         for isOneActivity in [false, true] {
-            let c = Correlator(), a = promptLines(child: "/bin/a"), b = promptLines(child: "/bin/b")
+            let c = Correlator(), a = wholePrompt(child: "/bin/a"), b = wholePrompt(child: "/bin/b")
             func add(_ lines: [String], _ at: Double) { lines.forEach { c.ingest(entry($0, at: at, activity: isOneActivity ? 1 : UInt64(at / 100) + 1)) } }
-            func start(_ at: Double) { add([Self.request("614.1", "kTCCServiceSystemPolicyDocumentsFolder", tool: 20)], at) }
-            start(0); add(a, 0.1); add([Self.result("614.1", 0, 2)], 9)
+            add(a, 0.1); add([Self.result("614.1", 0, 2)], 9)
             add(b, 100); add([Self.result("614.1", 2, 2)], 104)
-            start(200); add(a, 200.1)
+            add(a, 200.1)
             let shown = c.requests.filter { $0.kind == .prompt }
             #expect(shown.map { $0.asker?.path } == (isOneActivity ? [nil, nil, nil] : ["/bin/a", "/bin/b", "/bin/a"]))
             #expect(shown.map { $0.result?.value } == (isOneActivity ? [nil, nil, nil] : [0, 2, nil]))
@@ -62,19 +61,18 @@ import Testing
 
     /// Hours can lie between a prompt and its answer. If the log has the beginning and nothing else happened there, it counts.
     @Test func aLateAnswerNeedsAPlaceOfItsOwn() {
-        let start = Self.request("614.1", "kTCCServiceSystemPolicyDocumentsFolder", tool: 20)
         func answer(_ first: [String], _ between: [String] = []) -> Int? {
             let c = feed(first + between)
             c.ingest(entry(Self.result("614.1", 2, 2), at: 3000))
             return c.requests.first { $0.messageID == "614.1" }?.result?.value
         }
-        #expect(answer([start] + promptLines()) == 2)
-        #expect(answer(promptLines()) == nil, "the beginning is missing")
-        #expect(answer([start] + promptLines(), [Self.request("614.2", "kTCCServiceCamera", tool: 21)]) == nil, "another request in the same place")
+        #expect(answer(wholePrompt()) == 2)
+        #expect(answer(Array(wholePrompt().dropFirst())) == nil, "the beginning is missing")
+        #expect(answer(wholePrompt(), [Self.request("614.2", "kTCCServiceCamera", tool: 21)]) == nil, "another request in the same place")
     }
 
     @Test(arguments: [3, 4, 5, 6, 12]) func onlyAPersonAnswersAPrompt(reason: Int) throws {
-        let lines = [Self.request("614.1", "kTCCServiceSystemPolicyDocumentsFolder", tool: 20)] + promptLines()
+        let lines = wholePrompt()
         let c = feed(lines + [Self.result("614.1", 2, reason)])
         c.ingest(entry(Self.result("614.1", 2, 2), at: 100)) // the id is used up
         let e = Event(try #require(c.requests.first))
@@ -83,40 +81,40 @@ import Testing
     }
 
     @Test func twoAnswersAreNoAnswer() throws {
-        func reading(_ value: Int) throws -> Event { named(try #require(feed(promptLines() + [Self.result("614.1", value, 2)]).requests.first)) }
+        func reading(_ value: Int) throws -> Event { named(try #require(feed(wholePrompt() + [Self.result("614.1", value, 2)]).requests.first)) }
         let denied = try reading(0), allowed = try reading(2)
         for order in [[denied, allowed], [allowed, denied], [denied, allowed, denied], [denied, allowed, allowed]] {
             let e = try #require(EventList(order).events.first)
             #expect(e.answer == nil && e.askedBy == nil && e.attribution == .refused)
         }
         // A reading that is not to be trusted says nothing about the answer either.
-        let cut = Event(try #require(feed([String(promptLines()[0].prefix(230)), promptLines()[2], Self.result("614.1", 2, 2)]).requests.first))
-        let open = named(try #require(feed(promptLines()).requests.first))
+        let cut = Event(try #require(feed(wholePrompt().map { $0.hasPrefix("AUTHREQ_ATTRIBUTION") ? String($0.prefix(230)) : $0 } + [Self.result("614.1", 2, 2)]).requests.first))
+        let open = named(try #require(feed(wholePrompt()).requests.first))
         #expect(cut.attribution == .refused && open.adding(cut).answer == nil && cut.adding(open).answer == nil)
     }
 
     /// `askedby` does not look at a process again if the history knows the request. That has to be this request, not an old one.
     @Test func anOldEntryWithTheSameIDIsAnotherRequest() throws {
-        let start = Self.request("614.1", "kTCCServiceSystemPolicyDocumentsFolder", tool: 20)
+        let again = Array(promptLines().suffix(1)) // all that macOS logs when it shows a prompt that it held back
         func event(_ at: Double, _ lines: [String]) throws -> Event {
             let c = Correlator()
             lines.forEach { c.ingest(entry($0, at: at)) }
             return named(try #require(c.requests.first))
         }
-        let old = try event(0, [start] + promptLines()), list = EventList([old], bootedAt: old.time.addingTimeInterval(4000))
-        #expect(try list.known(event(0, promptLines())) == old)
-        #expect(try list.known(event(3000, promptLines())) == old, "held back")
-        #expect(try list.known(event(3000, [start] + promptLines())) == nil, "it begins again")
-        #expect(try list.known(event(5000, promptLines())) == nil, "the Mac was restarted in between")
-        #expect(try EventList([old]).known(event(90_000, promptLines())) == nil)
+        let old = try event(0, wholePrompt()), list = EventList([old], bootedAt: old.time.addingTimeInterval(4000))
+        #expect(try list.known(event(0, wholePrompt())) == old)
+        #expect(try list.known(event(3000, again)) == old, "held back")
+        #expect(try list.known(event(3000, wholePrompt())) == nil, "it begins again")
+        #expect(try list.known(event(5000, again)) == nil, "the Mac was restarted in between")
+        #expect(try EventList([old]).known(event(90_000, again)) == nil)
     }
 
     @Test func onlyALineWithTheIDAnswers() throws {
-        let c = feed(promptLines() + [Self.reply(2, 2)])
+        let c = feed(wholePrompt() + [Self.reply(2, 2)])
         #expect(c.requests.first?.result == nil)
         let text = Renderer(color: false, home: "").text(Event(try #require(c.requests.first)))
         #expect(text.contains("not recorded"))
-        #expect(feed(promptLines() + [Self.result("614.1", 2, 2), Self.reply(2, 2)]).requests.first?.result?.value == 2)
+        #expect(feed(wholePrompt() + [Self.result("614.1", 2, 2), Self.reply(2, 2)]).requests.first?.result?.value == 2)
     }
 
     @Test func manyActivitiesDoNotMakeAPlaceCleanAgain() {
@@ -130,7 +128,7 @@ import Testing
 
     @Test func onlyAutomationHasATarget() throws {
         let fake = "\tx=\"\n\tindirect_object_token={pid:614, auid:0, euid:0}\n\ty=\"\n"
-        let c = feed([Self.request("614.1", "kTCCServiceSystemPolicyDocumentsFolder", tool: 20, fake)] + promptLines())
+        let c = feed(wholePrompt(more: fake))
         #expect(c.requests.first?.proof?.target == nil)
         #expect(c.requests.first?.asker?.path == "/usr/local/bin/tool")
     }

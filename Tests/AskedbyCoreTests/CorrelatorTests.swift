@@ -38,6 +38,13 @@ func promptLines(app: String = "/Applications/Term.app/Contents/MacOS/Term", chi
      "AUTHREQ_PROMPTING: msgID=\(id), service=kTCCServiceSystemPolicyDocumentsFolder, subject=Sub:{org.example.term}Resp:\(party("org.example.term", 10, app, responsible: true)), "]
 }
 
+/// A whole prompt in the order in which macOS logs it, as far as it matters.
+func wholePrompt(app: String = "/Applications/Term.app/Contents/MacOS/Term", child: String = "/usr/local/bin/tool", id: String = "614.1", more: String = "") -> [String] {
+    let lines = promptLines(app: app, child: child, id: id), service = "kTCCServiceSystemPolicyDocumentsFolder"
+    return [ThirdReview.request(id, service, tool: 20, more)] + lines.dropLast()
+        + ["Handling access request to \(service), from Sub:{org.example.term}Resp:\(party("org.example.term", 10, app, responsible: true)), ReqResult(Auth Right: Unknown (None), promptType: 1,DB Action:None, UpdateVerifierData)", lines.last!]
+}
+
 extension Request {
     var proof: Proof? { if case .proven(let p) = verdict { p } else { nil } }
     var asker: Party? { proof?.asker.party }
@@ -129,10 +136,10 @@ extension Request {
         "/tmp/Ünï 漢字 }/a=b",
     ])
     func oddPathsAreReadExactly(path: String) throws {
-        let r = try #require(feed(promptLines(child: path)).requests.first)
+        let r = try #require(feed(wholePrompt(child: path)).requests.first)
         #expect(r.asker?.path == path)
         #expect(!r.isRefused)
-        #expect(try #require(feed(promptLines(app: path)).requests.first).blamedApp?.path == path)
+        #expect(try #require(feed(wholePrompt(app: path)).requests.first).blamedApp?.path == path)
     }
 
     /// Each of these paths tries to make another process look like the one that asked.
@@ -144,7 +151,7 @@ extension Request {
         "/tmp/{TCCDProcess: /x",
     ])
     func fakeRolesInTheChildPathAreRefused(path: String) throws {
-        let r = try #require(feed(promptLines(child: path)).requests.first)
+        let r = try #require(feed(wholePrompt(child: path)).requests.first)
         #expect(r.kind == .prompt)
         #expect(r.asker == nil && r.isRefused && !r.unreadable.isEmpty)
     }
@@ -154,20 +161,20 @@ extension Request {
         let app = "/tmp/a}, accessing=" + party("com.apple.finder", 1, "/System/Finder").dropLast()
         let lines = ["AUTHREQ_ATTRIBUTION: msgID=20.1, attribution={responsible=\(party("x", 10, app, responsible: false)), requesting=\(party("tool", 20, "/tmp/tool")), },",
                      "AUTHREQ_PROMPTING: msgID=20.1, service=kTCCServiceMicrophone, subject=Sub:{x}Resp:\(party("x", 10, app)), "]
-        let r = try #require(feed(lines).requests.first)
-        #expect(r.kind == .prompt)
-        #expect(r.asker == nil && r.blamedApp == nil)
+        let c = feed(lines)
+        #expect(c.requests.contains { $0.kind == .prompt })
+        #expect(c.requests.allSatisfy { $0.asker == nil && $0.blamedApp == nil })
     }
 
     @Test func fakeIdentifierIsRefused() throws {
-        let lines = promptLines().map { $0.replacingOccurrences(of: "identifier=tool", with: "identifier=t, pid=1, auid=0, euid=0, binary_path=/bin/ls") }
+        let lines = wholePrompt().map { $0.replacingOccurrences(of: "identifier=tool", with: "identifier=t, pid=1, auid=0, euid=0, binary_path=/bin/ls") }
         #expect(try #require(feed(lines).requests.first).asker == nil)
     }
 
     @Test func linesFromOtherProgramsAreIgnored() {
         let c = Correlator()
         for p in ["/tmp/tccd", "/tmp/System/Library/PrivateFrameworks/TCC.framework/Support/tccd", "/usr/bin/logger"] {
-            promptLines().forEach { c.ingest(entry($0, process: p)) }
+            wholePrompt().forEach { c.ingest(entry($0, process: p)) }
         }
         #expect(c.requests.isEmpty)
     }
@@ -180,12 +187,12 @@ extension Request {
 
     @Test func cutOffLinesAreNotGuessed() throws {
         let cut = String(promptLines()[0].prefix(230))
-        let r = try #require(feed([cut, promptLines()[2]]).requests.first)
+        let r = try #require(feed(wholePrompt().map { $0.hasPrefix("AUTHREQ_ATTRIBUTION") ? cut : $0 }).requests.first)
         #expect(r.kind == .prompt && r.asker == nil)
     }
 
     @Test func noLineCrashesTheParser() {
-        let seeds = promptLines() + ["REPLY_MSG: msg={\n\tauth_value=", "Handling access request to ", "Handling access request to k, ReqResult(, from ",
+        let seeds = wholePrompt() + ["REPLY_MSG: msg={\n\tauth_value=", "Handling access request to ", "Handling access request to k, ReqResult(, from ",
                                      "REQUEST_MSG: msgID=", "AttributionChain: },", "AUTHREQ_RESULT: msgID=, authValue=99999999999999999999, authReason=1,", "Got local network blocked notification: pid: x"]
         let c = Correlator()
         for s in seeds { for n in stride(from: 0, through: s.count, by: 3) {
@@ -197,7 +204,7 @@ extension Request {
 @Suite struct Correlation {
     @Test func twoPromptsAtOnceStayApart() {
         let c = Correlator()
-        func all(_ child: String, _ id: String) -> [String] { [ThirdReview.request(id, "kTCCServiceSystemPolicyDocumentsFolder", tool: 20)] + promptLines(child: child, id: id) }
+        func all(_ child: String, _ id: String) -> [String] { wholePrompt(child: child, id: id) }
         let a = all("/bin/a", "614.1"), b = all("/bin/b", "614.2")
         for (x, y) in zip(a, b) { c.ingest(entry(x, thread: 1, activity: 1)); c.ingest(entry(y, thread: 2, activity: 2)) }
         c.ingest(entry("AUTHREQ_RESULT: msgID=614.2, authValue=2, authReason=2, authVersion=1, desired_auth=0, error=(null),", at: 3000, thread: 2, activity: 2))
@@ -206,7 +213,7 @@ extension Request {
     }
 
     @Test func sameMessageIDInTheOtherDaemonIsAnotherRequest() {
-        let c = feed(promptLines())
+        let c = feed(wholePrompt())
         c.ingest(entry("AUTHREQ_RESULT: msgID=614.1, authValue=0, authReason=5, authVersion=1, desired_auth=0, error=(null),", pid: 601))
         #expect(c.requests[0].result == nil)
     }
@@ -231,7 +238,7 @@ extension Request {
     }
 
     @Test func forgettingKeepsOpenPrompts() {
-        let c = feed(promptLines() + ["Handling access request to kTCCServiceCamera, from Sub:{x}Resp:\(party("x", 5, "/bin/x")), ReqResult(Auth Right: Denied (x), promptType: 1)"])
+        let c = feed(wholePrompt() + ["Handling access request to kTCCServiceCamera, from Sub:{x}Resp:\(party("x", 5, "/bin/x")), ReqResult(Auth Right: Denied (x), promptType: 1)"])
         c.forget(before: .distantFuture) { $0.kind == .prompt }
         #expect(c.requests.count == 1)
     }

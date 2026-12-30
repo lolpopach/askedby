@@ -117,6 +117,7 @@ public struct Renderer {
     public func updateLine(_ e: Event) -> String {
         let when = "\(clock(e.answer?.time ?? e.time))  \(printable(e.serviceName))"
         if e.attribution == .refused { return wrap("\(when): \(bold("disregard the names above.")) \(printable(e.askedByNote ?? ""))", to: 80).joined(separator: "\n") + "\n" }
+        if e.kind == .localNetwork { return wrap("\(when): \(bold("disregard the bundle id above.")) So much was logged at once that it may be that of another app.", to: 80).joined(separator: "\n") + "\n" }
         let news = e.answer.map { printable($0.text) } ?? "held back by macOS, for example because the screen is locked"
         return wrap("\(when), asked by \(printable(e.askedBy?.name ?? "unknown"))\(e.askedBy?.path.map { " (\(short($0)))" } ?? ""): \(bold(news))", to: 80).joined(separator: "\n") + "\n"
     }

@@ -165,14 +165,14 @@ func hostileName(_ dice: inout Dice, _ scene: [Party]) -> String {
 
     /// Doubt is final: lines that come later cannot lift it, and neither can another reading.
     @Test func nothingLiftsARefusal() throws {
-        let good = promptLines(), bad = promptLines(child: "/tmp/a, pid=1")
-        for lines in [bad + good, good + bad, [good[0], bad[0], good[2]]] {
+        let good = wholePrompt(), bad = wholePrompt(child: "/tmp/a, pid=1")
+        for lines in [bad + good, good + bad, [good[0], good[1], bad[1]] + good[3...]] {
             let r = try #require(feed(lines).requests.first)
             guard case .refused = r.verdict else { Issue.record("not refused"); continue }
             let refused = Event(r), proven = named(try #require(feed(good).requests.first))
             #expect(proven.askedBy != nil && refused.id == proven.id)
             for e in [refused.adding(proven), proven.adding(refused)] {
-                #expect(e.askedBy == nil && e.blamed == nil && e.ancestry.isEmpty && e.attribution == .refused && (!e.unreadable.isEmpty || lines == good + bad))
+                #expect(e.askedBy == nil && e.blamed == nil && e.ancestry.isEmpty && e.attribution == .refused && !e.unreadable.contains { $0.contains(proven.askedBy!.path!) })
                 #expect(e.askedByNote?.hasPrefix("cannot tell") == true)
                 #expect(e.adding(proven).askedBy == nil)
             }
@@ -181,15 +181,15 @@ func hostileName(_ dice: inout Dice, _ scene: [Party]) -> String {
 
     /// Two readings of one request that name different processes: nobody is named.
     @Test func readingsThatDisagreeNameNobody() throws {
-        let a = named(try #require(feed(promptLines(child: "/bin/a")).requests.first)), b = named(try #require(feed(promptLines(child: "/bin/b")).requests.first))
+        let a = named(try #require(feed(wholePrompt(child: "/bin/a")).requests.first)), b = named(try #require(feed(wholePrompt(child: "/bin/b")).requests.first))
         #expect(a.id == b.id && a.adding(b).askedBy == nil && b.adding(a).attribution == .refused)
     }
 
     /// 1b of the first review: an unclear prompt next to a clear one for the same permission.
     @Test func anUnclearPromptNeverTakesTheNameOfItsNeighbour() throws {
         let c = Correlator()
-        promptLines(child: "/tmp/a, pid=1", id: "614.1").forEach { c.ingest(entry($0)) }
-        promptLines(child: "/bin/good", id: "614.2").forEach { c.ingest(entry($0, at: 0.5, activity: 2)) }
+        wholePrompt(child: "/tmp/a, pid=1", id: "614.1").forEach { c.ingest(entry($0)) }
+        wholePrompt(child: "/bin/good", id: "614.2").forEach { c.ingest(entry($0, at: 0.5, activity: 2)) }
         let list = EventList(c.requests.map(named))
         #expect(list.events.map { $0.askedBy?.path } == [nil, "/bin/good"])
         #expect(list.events[0].attribution == .refused && list.events[0].unreadable.count > 0)

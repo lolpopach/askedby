@@ -381,8 +381,13 @@ public final class Correlator {
         requests.removeAll { $0.kind == .check && ($0.isFinished || abs(now.timeIntervalSince($0.time)) > 5) }
         if wantsChecks { dropped += before - requests.count }
         let extra = requests.count - limit / 2
-        // An answered prompt is no loss: it was shown long ago.
-        if extra > 0 { dropped += requests.prefix(extra).filter { wantsChecks || !$0.isFinished }.count; requests.removeFirst(extra) }
+        if extra > 0 {
+            // Anyone can cause checks. So these go first, then possible prompts, and prompts last; of each the oldest first.
+            func rank(_ r: Request) -> Int { r.prompted ? 2 : r.kind == .maybe ? 1 : 0 }
+            let gone = Set((0...2).flatMap { n in requests.filter { rank($0) == n } }.prefix(extra).map(\.serial))
+            requests.removeAll { gone.contains($0.serial) }
+            dropped += extra
+        }
         rebuild()
     }
 
@@ -455,6 +460,8 @@ public final class Correlator {
             return type == .result ? nil : spoil(e)
         }
         if r.prompted, type == .context || type == .prompting && !r.evidence.isSameApp(e.message) { return spoil(e) }
+        // Right before the prompt macOS logs that it has no stored answer. Without that line the prompt can be that of another one.
+        if type == .prompting, !r.prompted, !r.storedAnswerUnknown { return spoil(e) }
         r.touched = e.time
         r.tiedAt = e.time
         return r

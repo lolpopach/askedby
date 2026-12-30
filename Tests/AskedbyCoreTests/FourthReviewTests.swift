@@ -11,7 +11,7 @@ import Testing
     @Test(arguments: ["kTCCServiceCamera", "kTCCServiceSystemPolicyDocumentsFolder"]) func twoServicesInOneMessageAreNone(fake: String) throws {
         let text = "\ttarget_identifier=\"x\n\tservice=\"\(fake)\"\n\"\n"
         for lines in [["REQUEST_MSG: msgID=614.1, msg={\n\(text)\tservice=\"\(Self.documents)\"\n\ttarget_token={pid:20, auid:501, euid:501}\n}"], [ThirdReview.request("614.1", Self.documents, tool: 20, text)]] {
-            for more in [[], promptLines()] {
+            for more in [[], wholePrompt()] {
                 let e = Event(try #require(feed(lines + more).requests.first))
                 #expect(e.service == Event.unknownService && e.askedBy == nil && e.attribution == .refused)
             }
@@ -28,7 +28,7 @@ import Testing
             for m in [ThirdReview.automation("30.2", tool: 20), ThirdReview.own, ThirdReview.handling(1), ThirdReview.chain("App", 10, "helper", 20, ThirdReview.finder), "Prompting for access to indirect object Finder by App", ThirdReview.reply(2, 2)] { line(m, 1, 60) }
             #expect(!c.requests.contains { $0.asker != nil || $0.result != nil })
             // One that was never there is not affected.
-            for m in [Self.start()] + promptLines() { line(m, 99_999, 61) }
+            for m in wholePrompt() { line(m, 99_999, 61) }
             #expect(c.requests.last?.asker?.pid == 20)
         }
     }
@@ -47,7 +47,7 @@ import Testing
     ]
 
     @Test(arguments: signs.indices) func anySignOfASecondRequestTakesEverythingBack(n: Int) throws {
-        let c = feed([Self.start()] + promptLines()), first = try #require(c.requests.first)
+        let c = feed(wholePrompt()), first = try #require(c.requests.first)
         #expect(first.asker?.pid == 20)
         Self.signs[n].1.forEach { c.ingest($0) }
         let e = Event(first)
@@ -86,7 +86,7 @@ import Testing
             if isUpdate { updates += 1 }
             if let news = known.merge(e) { try? h.append(news) }
         }
-        for m in [Self.start()] + promptLines() { f.take(entry(m)) }
+        for m in wholePrompt() { f.take(entry(m)) }
         let now = entry("").time
         #expect(try h.events(now: now).map { $0.askedBy?.pid } == [20])
         Self.signs[n].1.forEach { f.take($0) }
@@ -109,7 +109,7 @@ import Testing
 
     // 4
     @Test func aContradictionClearsThePermission() throws {
-        let named = named(try #require(feed([Self.start()] + promptLines()).requests.first))
+        let named = named(try #require(feed(wholePrompt()).requests.first))
         let two = Event(try #require(feed([ThirdReview.request("614.1", Self.documents, tool: 20, "\tx=\"\n\tservice=\"kTCCServiceCamera\"\n\"\n")]).requests.first))
         for e in [named.adding(two), two.adding(named), named.adding(two).adding(named)] {
             #expect(e.service == Event.unknownService && e.attribution == .refused && e.allow == nil && e.settings == nil)
@@ -118,8 +118,8 @@ import Testing
 
     /// The same rule for readings that come from different runs.
     @Test func anActivityWithTwoRequestsInTheHistory() throws {
-        let a = named(try #require(feed([Self.start()] + promptLines()).requests.first)), c = Correlator()
-        for m in [Self.start("614.2")] + promptLines(child: "/bin/other", id: "614.2") { c.ingest(entry(m, at: 50)) }
+        let a = named(try #require(feed(wholePrompt()).requests.first)), c = Correlator()
+        for m in wholePrompt(child: "/bin/other", id: "614.2") { c.ingest(entry(m, at: 50)) }
         let b = named(try #require(c.requests.first))
         #expect(a.askedBy != nil && b.askedBy != nil)
         #expect(EventList([a, b]).events.map(\.attribution) == [.refused, .refused])
@@ -143,10 +143,10 @@ import Testing
     @Test func inAFloodNothingIsCertain() {
         func run(_ perSecond: Int) -> Correlator {
             let c = Correlator()
-            for (n, m) in ([Self.start()] + promptLines()).enumerated() { c.ingest(entry(m, at: Double(n) * 0.0001)) } // before
+            for (n, m) in (wholePrompt()).enumerated() { c.ingest(entry(m, at: Double(n) * 0.0001)) } // before
             for n in 0..<20_000 { c.ingest(entry("AttributionChain: x", at: 10 + Double(n) / Double(perSecond), activity: UInt64(n + 100))) }
             let now = 10 + 20_000 / Double(perSecond)
-            for m in [Self.start("614.9", tool: 20)] + promptLines(id: "614.9") + [ThirdReview.result("614.9", 2, 2)] { c.ingest(entry(m, at: now, activity: 2)) }
+            for m in wholePrompt(id: "614.9") + [ThirdReview.result("614.9", 2, 2)] { c.ingest(entry(m, at: now, activity: 2)) }
             c.ingest(entry("Got local network blocked notification: pid: 7, uuid: AAAA, bundle_id: (null)", at: now, process: agent, activity: 0))
             c.ingest(entry("Found bundle ID: org.example.lan", at: now, process: agent, activity: 0))
             return c
@@ -160,7 +160,7 @@ import Testing
 
     /// A line in the flood that puts an older prompt in doubt does not take over that this one was certain.
     @Test func aNewPromptInTheFloodIsNotAsCertainAsTheOldOne() {
-        let c = feed([Self.start()] + promptLines())
+        let c = feed(wholePrompt())
         for n in 0..<8000 { c.ingest(entry("AttributionChain: x", at: 10 + Double(n) / 8000, activity: UInt64(n + 100))) }
         c.ingest(entry("AUTHREQ_PROMPTING: msgID=614.2, service=kTCCServiceCamera, subject=x,", at: 11))
         #expect(c.requests.map { Event($0).kind } == [.prompt, .maybe] && c.requests.allSatisfy { $0.asker == nil })
@@ -170,7 +170,7 @@ import Testing
     @Test func anAnswerAfterTheFloodDoesNotCountEither() {
         let c = Correlator()
         for n in 0..<8000 { c.ingest(entry("AttributionChain: x", at: Double(n) / 8000, activity: UInt64(n + 100))) }
-        for m in [Self.start()] + promptLines() { c.ingest(entry(m, at: 1)) }
+        for m in wholePrompt() { c.ingest(entry(m, at: 1)) }
         for m in [ThirdReview.result("614.1", 2, 2), ThirdReview.reply(2, 2)] { c.ingest(entry(m, at: 21)) }
         #expect(c.requests.map { Event($0).kind } == [.maybe] && c.requests.allSatisfy { Event($0).answer == nil && $0.asker == nil })
     }

@@ -231,7 +231,7 @@ private func spawn(_ path: String, _ argv: [String], _ environment: [String]) th
         func p(_ role: String, _ name: String, _ pid: Int) -> String { "\(role)={TCCDProcess: identifier=\(name), pid=\(pid), auid=501, euid=501, " + (role == "responsible" ? "responsible_path=/x/\(name), " : "") + "binary_path=/x/\(name)}" }
         let chain = p("responsible", "app", 999_990) + ", " + p("accessing", "tool\(id)", 999_991) + ", " + p("requesting", "sandboxd", 614) + ","
         let who = "Sub:{app}Resp:" + p("responsible", "app", 999_990).dropFirst("responsible=".count)
-        return try ["REQUEST_MSG: msgID=614.\(id), msg={\n\tservice=\"kTCCServiceCamera\"\n}", "AUTHREQ_ATTRIBUTION: msgID=614.\(id), attribution={\(chain) },", "AUTHREQ_PROMPTING: msgID=614.\(id), service=kTCCServiceCamera, subject=\(who),"].map { try line($0, time, activity: id, micro: micro) }
+        return try ["REQUEST_MSG: msgID=614.\(id), msg={\n\tservice=\"kTCCServiceCamera\"\n}", "AUTHREQ_ATTRIBUTION: msgID=614.\(id), attribution={\(chain) },", "Handling access request to kTCCServiceCamera, from \(who), ReqResult(Auth Right: Unknown (None), promptType: 1)", "AUTHREQ_PROMPTING: msgID=614.\(id), service=kTCCServiceCamera, subject=\(who),"].map { try line($0, time, activity: id, micro: micro) }
     }
 
     /// A `log` whose stream prints `stream` and then hangs without a word, and whose `show` prints `show`.

@@ -31,14 +31,14 @@ import Testing
     }
 
     @Test func anotherReadingIsComparedAndItsAnswerIsNotTaken() throws {
-        let a = named(try #require(feed(promptLines(child: "/bin/a")).requests.first))
-        let c = feed(promptLines(child: "/bin/b") + ["AUTHREQ_RESULT: msgID=614.1, authValue=2, authReason=2, authVersion=1, desired_auth=0, error=(null),"])
+        let a = named(try #require(feed(wholePrompt(child: "/bin/a")).requests.first))
+        let c = feed(wholePrompt(child: "/bin/b") + ["AUTHREQ_RESULT: msgID=614.1, authValue=2, authReason=2, authVersion=1, desired_auth=0, error=(null),"])
         let both = a.adding(Event(try #require(c.requests.first)))
         #expect(both.attribution == .refused && both.askedBy == nil && both.answer == nil)
     }
 
     @Test func aMessageIDThatIsUsedAgainDoesNotAnswerTheFirstPrompt() {
-        let c = feed([ThirdReview.request("614.1", "kTCCServiceSystemPolicyDocumentsFolder", tool: 20)] + promptLines())
+        let c = feed(wholePrompt())
         func result(_ value: Int, _ activity: UInt64) { c.ingest(entry("AUTHREQ_RESULT: msgID=614.1, authValue=\(value), authReason=2, authVersion=1, desired_auth=0, error=(null),", at: 52, activity: activity)) }
         c.ingest(entry(Self.request("614.1"), at: 50, activity: 2))
         result(0, 2)
@@ -55,7 +55,7 @@ import Testing
     }
 
     @Test func theSameActivityOfAnotherDaemonIsAnotherOne() {
-        let whole = named(feed(promptLines()).requests[0]), c = Correlator()
+        let whole = named(feed(wholePrompt()).requests[0]), c = Correlator()
         c.ingest(entry("Service kTCCServiceSystemPolicyDocumentsFolder does not allow prompting; returning denied.", pid: 601))
         #expect(EventList([whole, Event(c.requests[0])]).events.count == 2)
         // Without an activity nothing says that two lines have anything to do with each other.
@@ -85,7 +85,7 @@ import Testing
     func ordinaryArgumentsStay(command: [String]) { #expect(maskSecrets(command) == command) }
 
     @Test func settingsAndAnswerArePrintedSafely() throws {
-        var o = try #require(try JSONSerialization.jsonObject(with: Data(json(named(feed(promptLines()).requests[0]), pretty: false).utf8)) as? [String: Any])
+        var o = try #require(try JSONSerialization.jsonObject(with: Data(json(named(feed(wholePrompt()).requests[0]), pretty: false).utf8)) as? [String: Any])
         o["settings"] = "a\u{1B}[2Jb"; o["answer"] = ["value": 2, "reason": 2, "text": "c\u{1B}[2Jd"]
         let e = try #require(decode(Event.self, try JSONSerialization.data(withJSONObject: o))), r = Renderer(color: false, home: "")
         #expect(!r.text(e).contains("\u{1B}") && !r.updateLine(e).contains("\u{1B}"))
@@ -106,7 +106,7 @@ extension HistoryFile {
             let folder = String(cString: mkdtemp(&template)), h = try #require(try History(parent: folder, create: true))
             defer { try? FileManager.default.removeItem(atPath: folder) }
             _ = try h.lock()
-            let e = named(feed(promptLines()).requests[0])
+            let e = named(feed(wholePrompt()).requests[0])
             try h.append(e)
             let f = FileHandle(forWritingAtPath: folder + "/askedby/history.ndjson")!
             f.seekToEndOfFile(); f.write(Data((#"{"id":"1","kind":"newer","x":""# + String(repeating: "x", count: size) + "\"}\n").utf8)); f.closeFile()
