@@ -67,7 +67,7 @@ final class Signatures {
     }
 
     private func describe(_ code: SecStaticCode, meets: (SecRequirement) -> Bool) -> String {
-        if meets(apple) { return "signed by Apple, part of macOS" }
+        if meets(apple) { return "signed by Apple" }
         var raw: CFDictionary?
         SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &raw)
         let info = raw as? [String: Any] ?? [:]

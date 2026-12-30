@@ -33,7 +33,7 @@ public struct LogEntry: Sendable {
         process.hasPrefix(Self.tccFolder) && process.hasSuffix("/tccd")
     }
     public var isFromNetworkAgent: Bool { process == Self.networkAgent }
-    /// These lines prove a prompt, and macOS drops them before all others.
+    /// These lines prove a prompt, and macOS drops them within seconds or minutes, before all others.
     public var isShortLived: Bool { isFromTCC && message.hasPrefix("AUTHREQ_") }
     static let tccFolder = "/System/Library/PrivateFrameworks/TCC.framework/", networkAgent = "/usr/libexec/UserEventAgent"
 

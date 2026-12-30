@@ -209,7 +209,7 @@ struct Status: Codable {
             }
             if dropped > 0 { rows.append(("skipped", "\(dropped) log lines or requests, because there were too many at once")) }
             for p in processes {
-                rows.append((p.pid == processes[0].pid ? "cost" : "", String(format: "%.2f s CPU, %.1f MB memory, pid %d", p.cpuSeconds, Double(p.memoryBytes) / 1e6, p.pid) + (p.pid == processes[0].pid ? "" : " (log stream)")))
+                rows.append((p.pid == processes[0].pid ? "cost" : "", String(format: "%.2f s CPU, %.1f MB memory, pid %d", p.cpuSeconds, Double(p.memoryBytes) / 1e6, p.pid) + (p.pid == processes[0].pid ? "" : " (/usr/bin/log)")))
             }
         } else if installed || program != nil {
             rows.append(("recorder", "installed, but not running"))

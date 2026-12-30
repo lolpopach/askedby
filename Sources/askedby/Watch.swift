@@ -12,8 +12,8 @@ final class Watcher {
     private var shown: [String: Event] = [:]
     private var shownBlocks = Set<String>()
     private var lines = 0
-    /// The newest line, and the newest one of the kind that macOS drops first.
-    private var last: Date, lastShort: LogEntry?
+    /// The newest line, and the newest one of the kinds that macOS keeps for minutes.
+    private var last: Date, lastLasting: LogEntry?
     private let all: Bool, backfill: Bool, pulse: Double, patience: Double, arguments: [String]
     private let emit: (Event, _ isUpdate: Bool) -> Void
 
@@ -69,7 +69,7 @@ final class Watcher {
     enum Attached {
         /// Lines from now on.
         case new
-        /// Everything since the last stream ended was still in the log.
+        /// Every request since the last stream ended was still in the log.
         case withoutGap
         /// Lines may be missing since the last stream ended.
         case withGap(String)
@@ -129,19 +129,20 @@ final class Watcher {
         lock.lock(); beatSeen = max(beatSeen, n); lock.unlock()
     }
 
-    /// Reads what the log has collected since the last line. There is no gap if the last short-lived line is still there:
-    /// macOS drops the oldest first.
+    /// Reads what the log has collected since the last line. No request is missing if the last lasting line is still there: macOS
+    /// drops the oldest first. The AUTHREQ lines do not last (5 s on a busy Mac), so a prompt from the gap can end up as `maybe`.
     private func catchUp() -> Attached {
         lock.lock(); isCatchingUp = true; lock.unlock()
         defer { lock.lock(); isCatchingUp = false; lock.unlock() }
-        let now = Date(), marker = lastShort
+        let now = Date(), marker = lastLasting
         last = min(last, now) // someone may have set the clock back
         // An hour is far more than the log keeps, and bounds the work after a long quiet time.
         let from = max(min(last, marker?.time ?? last).addingTimeInterval(-1), now.addingTimeInterval(-3600)), end = last
         var found = false
         do {
             try LogTool.show(from: from) { e in
-                if let marker, e.time == marker.time, e.message == marker.message { found = true }
+                // The two commands give the same line times that are a few microseconds apart.
+                if let marker, abs(e.time.timeIntervalSince(marker.time)) < 0.001, e.thread == marker.thread, e.message == marker.message { found = true }
                 if e.time > end { take(e) }
             }
         } catch { return .withGap((error as? LogFailure)?.message ?? "\(error)") }
@@ -151,7 +152,7 @@ final class Watcher {
 
     private func take(_ entry: LogEntry) {
         last = max(last, entry.time)
-        if entry.isShortLived { lastShort = entry }
+        if entry.isFromTCC, !entry.isShortLived { lastLasting = entry }
         lines += 1
         if lines % 500 == 0 { tidy(entry.time) }
         if entry.isFromNetworkAgent {

@@ -81,7 +81,7 @@ private func start(_ path: String, _ arguments: [String]) throws -> Process {
         defer { try? FileManager.default.removeItem(atPath: folder) }
         try FileManager.default.copyItem(atPath: "/bin/ls", toPath: file)
         #expect(s.of(exited: file).hasPrefix("signed by Apple") && s.of(exited: file).contains("may have changed"))
-        #expect(s.of(exited: "/bin/ls") == "signed by Apple, part of macOS", "nothing changes on the system volume")
+        #expect(s.of(exited: "/bin/ls") == "signed by Apple", "nothing changes on the system volume")
         unlink(file)
         try Data("#!/bin/sh\n".utf8).write(to: URL(fileURLWithPath: file))
         #expect(s.of(exited: file).hasPrefix("not signed"))
@@ -121,18 +121,18 @@ private func start(_ path: String, _ arguments: [String]) throws -> Process {
 @Suite(.serialized) struct Watching {
     static let tccd = "/System/Library/PrivateFrameworks/TCC.framework/Support/tccd"
 
-    static func line(_ message: String, _ time: Date, activity: Int = 1) throws -> String {
+    static func line(_ message: String, _ time: Date, activity: Int = 1, micro: String = "000") throws -> String {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS'000'Z"
+        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS'\(micro)'Z"
         return String(decoding: try JSONSerialization.data(withJSONObject: ["timestamp": f.string(from: time), "eventMessage": message, "processImagePath": tccd, "processID": 600, "threadID": 1, "activityIdentifier": activity]), as: UTF8.self)
     }
 
     /// The lines of a prompt by a process that has exited.
-    static func prompt(_ id: Int, _ time: Date) throws -> [String] {
+    static func prompt(_ id: Int, _ time: Date, micro: String = "000") throws -> [String] {
         func p(_ role: String, _ name: String, _ pid: Int) -> String { "\(role)={TCCDProcess: identifier=\(name), pid=\(pid), auid=501, euid=501, " + (role == "responsible" ? "responsible_path=/x/\(name), " : "") + "binary_path=/x/\(name)}" }
         let chain = p("responsible", "app", 999_990) + ", " + p("accessing", "tool\(id)", 999_991) + ", " + p("requesting", "sandboxd", 614) + ","
         let who = "Sub:{app}Resp:" + p("responsible", "app", 999_990).dropFirst("responsible=".count)
-        return try ["AUTHREQ_ATTRIBUTION: msgID=614.\(id), attribution={\(chain) },", "AUTHREQ_PROMPTING: msgID=614.\(id), service=kTCCServiceCamera, subject=\(who),"].map { try line($0, time, activity: id) }
+        return try ["REQUEST_MSG: msgID=614.\(id), msg={\n\tservice=\"kTCCServiceCamera\"\n}", "AUTHREQ_ATTRIBUTION: msgID=614.\(id), attribution={\(chain) },", "AUTHREQ_PROMPTING: msgID=614.\(id), service=kTCCServiceCamera, subject=\(who),"].map { try line($0, time, activity: id, micro: micro) }
     }
 
     /// A `log` whose stream prints `stream` and then hangs without a word, and whose `show` prints `show`.
@@ -163,9 +163,9 @@ private func start(_ path: String, _ arguments: [String]) throws -> Process {
     }
 
     @Test func aHangingStreamIsReplacedAndItsGapIsClosedOnce() throws {
-        let now = Date(), first = try Self.prompt(1, now.addingTimeInterval(-2)), second = try Self.prompt(2, now.addingTimeInterval(1))
+        let now = Date(), first = try Self.prompt(1, now.addingTimeInterval(-2)), again = try Self.prompt(1, now.addingTimeInterval(-2), micro: "004"), second = try Self.prompt(2, now.addingTimeInterval(1))
         // The stream hangs after the first prompt. The log still has both.
-        let r = try Self.watch(stream: first, show: first + second, backfill: false, seconds: 5)
+        let r = try Self.watch(stream: first, show: again + second, backfill: false, seconds: 5)
         #expect(r.ended >= 1)
         #expect(r.names == ["tool1", "tool2"], "each once")
         #expect(r.attached.prefix(2) == ["new", "without gap"])
